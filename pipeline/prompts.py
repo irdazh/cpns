@@ -1,5 +1,22 @@
 from typing import Any
+import random
 
+INDONESIAN_PUBLIC_DOMAINS = [
+    "Pelayanan kesehatan tingkat pertama (Puskesmas / RSUD daerah)",
+    "Administrasi kependudukan dan pencatatan sipil (Dukcapil / kecamatan)",
+    "Perizinan berusaha terintegrasi elektronik (DPMPTSP / OSS)",
+    "Pengelolaan keuangan, anggaran, dan aset daerah (BPKAD / Inspektorat)",
+    "Pelayanan pendidikan dan tata kelola sekolah/perguruan tinggi negeri",
+    "Transportasi publik, perhubungan, dan rekayasa lalu lintas kota",
+    "Pelayanan perpajakan dan retribusi daerah",
+    "Pengelolaan lingkungan hidup, kehutanan, dan penanggulangan bencana (BPBD)",
+    "Kearsipan digital, persuratan dinas (SRIKANDI), dan keamanan siber instansi",
+    "Pemberdayaan UMKM, koperasi, dan ketahanan pangan daerah",
+]
+
+
+# Masukkan ke string prompt:
+# - Sektor / Latar Instansi Spesifik: {domain}
 
 def _format_seed(seed: dict[str, Any] | None) -> str:
     if not seed:
@@ -20,6 +37,7 @@ def build_binary_generation_prompt(
     recent_stems: list[str],
     count: int = 2,
 ) -> str:
+    domain = random.choice(INDONESIAN_PUBLIC_DOMAINS)
     return f"""Anda adalah penyusun soal seleksi CPNS SKD Tahun Anggaran 2026 yang mengacu pada KepmenPANRB Nomor 674 Tahun 2026.
 Buat {count} soal latihan BARU dan ORISINAL (bukan salinan buku/bimbel mana pun).
 
@@ -27,6 +45,7 @@ DETAIL SUBTIPE:
 - Tes & Subtipe: {subtype['test_type']} — {subtype['subtype_name']} ({subtype['subtype_code']})
 - Indikator Resmi 2026: {subtype['indicator_prompt']}
 - Kriteria Penilaian: {subtype.get('scoring_rubric') or 'Satu jawaban pasti benar (5 poin), empat pengecoh salah (0 poin).'}
+- Sektor / Latar Instansi Spesifik: {domain}
 
 LANDASAN KONTEKS / REFERENSI:
 {_format_seed(seed)}
@@ -50,13 +69,15 @@ def build_tkp_generation_prompt(
     recent_stems: list[str],
     count: int = 2,
 ) -> str:
+    domain = random.choice(INDONESIAN_PUBLIC_DOMAINS)
     return f"""Anda adalah asesor psikometri BKN penyusun soal Tes Karakteristik Pribadi (TKP) SKD CPNS 2026 berdasarkan KepmenPANRB 674/2026 dan Core Values ASN BerAKHLAK (UU No. 20 Tahun 2023).
 Buat {count} soal studi kasus kerja ASN Indonesia yang realistis, membumi, dan manusiawi.
 
 DETAIL SUBTIPE:
 - Subtipe: {subtype['subtype_name']} ({subtype['subtype_code']})
 - Indikator Resmi: {subtype['indicator_prompt']}
-- Rubrik Subtipe: {subtype.get('scoring_rubric') or ''}
+- Rubrik Subtipe: {subtype.get('scoring_rubric') or ''} 
+- Sektor / Latar Instansi Spesifik: {domain}
 
 SITUASI LATAR KERJA INDONESIA:
 {_format_seed(seed)}

@@ -1,0 +1,38 @@
+name: Daily CPNS SKD Question Generator
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 08:00 WIB setiap hari
+    - cron: "0 3 * * *"  # 10:00 WIB setiap hari
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: "Jumlah soal per kategori (TWK, TIU, TKP)"
+        required: false
+        default: "2"
+    
+jobs:
+  generate-questions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run CPNS question generation pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          BATCH="${{ github.event.inputs.batch_size || '2' }}"
+          python -m pipeline.generate_batch --batch-size "$BATCH"

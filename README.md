@@ -1,0 +1,3 @@
+1. For starter: `source .venv/Scripts/activate`
+2. It's so crazy how AI could've just written a code in one go....
+

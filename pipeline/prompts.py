@@ -1,0 +1,106 @@
+from typing import Any
+
+
+def _format_seed(seed: dict[str, Any] | None) -> str:
+    if not seed:
+        return "Gunakan konteks tata kelola pemerintahan dan pelayanan publik Indonesia yang realistis."
+    citation = f" ({seed['source_citation']})" if seed.get("source_citation") else ""
+    return f"[{seed['title']}{citation}]: {seed['content']}"
+
+
+def _format_negative_stems(recent_stems: list[str]) -> str:
+    if not recent_stems:
+        return "- (Belum ada soal terdahulu pada subtipe ini)"
+    return "\n".join(f"- {s[:220]}..." if len(s) > 220 else f"- {s}" for s in recent_stems)
+
+
+def build_binary_generation_prompt(
+    subtype: dict[str, Any],
+    seed: dict[str, Any] | None,
+    recent_stems: list[str],
+    count: int = 2,
+) -> str:
+    return f"""Anda adalah penyusun soal seleksi CPNS SKD Tahun Anggaran 2026 yang mengacu pada KepmenPANRB Nomor 674 Tahun 2026.
+Buat {count} soal latihan BARU dan ORISINAL (bukan salinan buku/bimbel mana pun).
+
+DETAIL SUBTIPE:
+- Tes & Subtipe: {subtype['test_type']} — {subtype['subtype_name']} ({subtype['subtype_code']})
+- Indikator Resmi 2026: {subtype['indicator_prompt']}
+- Kriteria Penilaian: {subtype.get('scoring_rubric') or 'Satu jawaban pasti benar (5 poin), empat pengecoh salah (0 poin).'}
+
+LANDASAN KONTEKS / REFERENSI:
+{_format_seed(seed)}
+
+ATURAN KUALITAS WAJIB:
+1. Pastikan hanya ada TEPAT SATU jawaban benar secara mutlak. Pengecoh harus masuk akal tetapi dapat dibuktikan salah.
+2. Untuk TIU_INDUKTIF: gunakan 3-4 fakta empiris spesifik lalu tarik generalisasi dengan kata kualifikasi proporsional (cenderung, sebagian besar, pada unit yang diamati)—hindari klaim mutlak ("semua", "pasti").
+3. Untuk TIU_KUANTITATIF: sertakan perbandingan 2 atau 3 kuantitas (P, Q, dan/atau R) dengan syarat domain variabel yang jelas.
+4. Untuk TWK: hindari hafalan tanggal/nama tokoh yang dangkal; gunakan studi kasus penerapan konstitusi, integritas, atau literasi EYD V.
+5. Acak posisi kunci jawaban (jangan selalu B atau C).
+6. Jika membuat lebih dari 1 soal dalam satu batch, setiap soal WAJIB memakai latar cerita, tokoh, dan sudut pandang masalah yang sepenuhnya berbeda satu sama lain.
+
+LARANGAN DUPLIKASI (Hindari skenario, tokoh, atau pola angka yang mirip dengan soal berikut):
+{_format_negative_stems(recent_stems)}
+"""
+
+
+def build_tkp_generation_prompt(
+    subtype: dict[str, Any],
+    seed: dict[str, Any] | None,
+    recent_stems: list[str],
+    count: int = 2,
+) -> str:
+    return f"""Anda adalah asesor psikometri BKN penyusun soal Tes Karakteristik Pribadi (TKP) SKD CPNS 2026 berdasarkan KepmenPANRB 674/2026 dan Core Values ASN BerAKHLAK (UU No. 20 Tahun 2023).
+Buat {count} soal studi kasus kerja ASN Indonesia yang realistis, membumi, dan manusiawi.
+
+DETAIL SUBTIPE:
+- Subtipe: {subtype['subtype_name']} ({subtype['subtype_code']})
+- Indikator Resmi: {subtype['indicator_prompt']}
+- Rubrik Subtipe: {subtype.get('scoring_rubric') or ''}
+
+SITUASI LATAR KERJA INDONESIA:
+{_format_seed(seed)}
+
+TANGGA SKOR WAJIB BKN (Bobot unik 5, 4, 3, 2, 1 untuk opsi A-E):
+- Skor 5: Proaktif, solutif menyentuh akar masalah, empatik, dan TETAP sesuai SOP serta batas kewenangan (tupoksi).
+- Skor 4: Responsif, sopan, kooperatif, namun berhenti pada bantuan standar atau eskalasi normatif ke atasan/unit terkait.
+- Skor 3: Pasif-normatif (sekadar menggugurkan kewajiban atau kaku pada prosedur tanpa empati).
+- Skor 2: Menghindar, defensif, menyalahkan sistem/rekan, atau terburu-buru melempar tanggung jawab.
+- Skor 1: Melanggar disiplin ASN (PP 94/2021), diskriminatif, membocorkan akun/data rahasia, atau menolak pelayanan.
+
+PENTING AGAR TIDAK AMBIGU:
+1. Dalam logika BKN, melanggar SOP atau melangkahi wewenang demi menyenangkan warga BUKAN skor 5.
+2. Buat perbedaan kualitas tindakan antara Skor 5 dan Skor 4 cukup jelas agar tidak membingungkan peserta.
+3. Acak posisi opsi skor 5, 4, 3, 2, 1 di antara huruf A, B, C, D, E.
+4. Jika membuat lebih dari 1 soal dalam satu batch, setiap soal WAJIB memakai latar cerita, tokoh, dan sudut pandang masalah yang sepenuhnya berbeda satu sama lain.
+
+LARANGAN DUPLIKASI (Hindari konflik atau latar yang mirip dengan soal berikut):
+{_format_negative_stems(recent_stems)}
+"""
+
+
+def build_blind_solve_prompt(stem: str, options: dict[str, str], subtype_name: str) -> str:
+    opts_text = "\n".join(f"{k}. {v}" for k, v in options.items())
+    return f"""Selesaikan soal SKD CPNS ({subtype_name}) berikut secara mandiri dan teliti.
+Tentukan satu jawaban paling tepat. Tandai `is_ambiguous = true` jika soal memiliki perhitungan salah, premis kurang, atau dua jawaban benar.
+
+SOAL:
+{stem}
+
+PILIHAN:
+{opts_text}
+"""
+
+
+def build_blind_rank_prompt(stem: str, shuffled_options: dict[str, str], subtype_name: str) -> str:
+    opts_text = "\n".join(f"{k}. {v}" for k, v in shuffled_options.items())
+    return f"""Anda adalah asesor TKP BKN (Core Values ASN BerAKHLAK & PP 94/2021).
+Baca studi kasus TKP ({subtype_name}) di bawah ini dan urutkan kelima pilihan tindakan (A, B, C, D, E) dari yang PALING TEPAT (skor 5) hingga PALING BURUK (skor 1).
+Ingat: tindakan terbaik harus solutif sekaligus mematuhi SOP dan batas kewenangan ASN.
+
+KASUS:
+{stem}
+
+PILIHAN TINDAKAN:
+{opts_text}
+"""

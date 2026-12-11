@@ -1,0 +1,398 @@
+import argparse
+import os
+import random
+import time
+from typing import Any
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import errors, types
+from supabase import Client, create_client
+
+from pipeline.models import (
+    BinaryQuestionBatch,
+    BlindRankOutput,
+    BlindSolveOutput,
+    WeightedTKPBatch,
+)
+from pipeline.prompts import (
+    build_binary_generation_prompt,
+    build_blind_rank_prompt,
+    build_blind_solve_prompt,
+    build_tkp_generation_prompt,
+)
+
+load_dotenv()
+
+# Rantai model utama + fallback otomatis jika 503 (high demand) atau 429 (quota)
+LITE_GEN_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"]
+HIGH_GEN_CHAIN = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+SOLVER_CHAIN = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+RANKER_CHAIN = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+MODEL_EMBEDDING = "gemini-embedding-001"
+
+TRANSIENT_CODES = {429, 500, 502, 503, 504}
+
+
+class AllModelsUnavailableError(Exception):
+    """Dilempar ketika seluruh model dalam rantai fallback sedang 503/429."""
+
+
+def init_clients() -> tuple[Client, genai.Client]:
+    sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
+    ai = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    return sb, ai
+
+
+def generate_with_fallback(
+    ai: genai.Client,
+    model_chain: list[str],
+    contents: str,
+    config: dict[str, Any],
+    max_retries_per_model: int = 2,
+) -> tuple[Any, str]:
+    """Memanggil Gemini dengan retry backoff untuk 503 dan fallback antar-model."""
+    last_err: Exception | None = None
+
+    for model_name in model_chain:
+        for attempt in range(max_retries_per_model + 1):
+            try:
+                res = ai.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                return res, model_name
+            except errors.APIError as e:
+                last_err = e
+                code = getattr(e, "code", None)
+                if code not in TRANSIENT_CODES:
+                    raise
+
+                # Jika 429 (kuota model ini habis), langsung pindah ke model berikutnya
+                if code == 429:
+                    print(f"    ! [{model_name}] Kuota 429, pindah ke model cadangan...")
+                    break
+
+                # Jika 503/5xx, coba ulang sebentar sebelum pindah model
+                if attempt < max_retries_per_model:
+                    wait_s = (4 * (2**attempt)) + random.uniform(0.5, 1.5)
+                    print(f"    ! [{model_name}] Error {code} (high demand), retry dalam {wait_s:.1f}s...")
+                    time.sleep(wait_s)
+                else:
+                    print(f"    ! [{model_name}] Masih {code}, pindah ke model cadangan...")
+
+    raise AllModelsUnavailableError(f"Semua model gagal ({model_chain}). Error terakhir: {last_err}")
+
+
+def get_embedding(ai: genai.Client, text: str, max_retries: int = 2) -> list[float]:
+    for attempt in range(max_retries + 1):
+        try:
+            res = ai.models.embed_content(
+                model=MODEL_EMBEDDING,
+                contents=text,
+                config=types.EmbedContentConfig(
+                    task_type="SEMANTIC_SIMILARITY",
+                    output_dimensionality=768,
+                ),
+            )
+            return res.embeddings[0].values
+        except errors.APIError as e:
+            if getattr(e, "code", None) in TRANSIENT_CODES and attempt < max_retries:
+                time.sleep(3 * (attempt + 1))
+                continue
+            raise
+    raise AllModelsUnavailableError("Embedding model tidak tersedia sementara.")
+
+
+def is_semantic_duplicate(
+    sb: Client, embedding: list[float], subtype_id: int, threshold: float
+) -> tuple[bool, float]:
+    matches = (
+        sb.rpc(
+            "find_similar_questions",
+            {
+                "query_embedding": embedding,
+                "target_subtype_id": subtype_id,
+                "similarity_threshold": threshold,
+            },
+        )
+        .execute()
+        .data
+    )
+    if matches:
+        return True, float(matches[0]["similarity"])
+    return False, 0.0
+
+
+def pick_least_populated_subtype(sb: Client, test_type: str) -> dict[str, Any] | None:
+    subtypes = (
+        sb.table("question_subtypes")
+        .select("*")
+        .eq("test_type", test_type)
+        .eq("is_figural", False)
+        .execute()
+        .data
+    )
+    if not subtypes:
+        return None
+
+    counts: dict[int, int] = {s["id"]: 0 for s in subtypes}
+    existing = (
+        sb.table("questions")
+        .select("subtype_id")
+        .in_("subtype_id", list(counts.keys()))
+        .neq("status", "rejected")
+        .execute()
+        .data
+    )
+    for row in existing:
+        counts[row["subtype_id"]] = counts.get(row["subtype_id"], 0) + 1
+
+    random.shuffle(subtypes)
+    subtypes.sort(key=lambda s: counts[s["id"]])
+    return subtypes[0]
+
+
+def fetch_seed_and_recent_stems(
+    sb: Client, subtype: dict[str, Any]
+) -> tuple[dict[str, Any] | None, list[str]]:
+    seeds = (
+        sb.table("context_seeds")
+        .select("*")
+        .eq("subtype_code", subtype["subtype_code"])
+        .execute()
+        .data
+    )
+    if not seeds:
+        seeds = (
+            sb.table("context_seeds")
+            .select("*")
+            .eq("test_type", subtype["test_type"])
+            .execute()
+            .data
+        )
+    chosen_seed = random.choice(seeds) if seeds else None
+
+    recent = (
+        sb.table("questions")
+        .select("stem")
+        .eq("subtype_id", subtype["id"])
+        .neq("status", "rejected")
+        .order("created_at", desc=True)
+        .limit(12)
+        .execute()
+        .data
+    )
+    return chosen_seed, [r["stem"] for r in recent]
+
+
+def verify_binary_with_blind_solver(
+    ai: genai.Client, stem: str, options: dict[str, str], expected_key: str, subtype_name: str
+) -> tuple[str, float, str, str]:
+    prompt = build_blind_solve_prompt(stem, options, subtype_name)
+    res, used_model = generate_with_fallback(
+        ai,
+        SOLVER_CHAIN,
+        contents=prompt,
+        config={
+            "response_mime_type": "application/json",
+            "response_schema": BlindSolveOutput,
+            "temperature": 0.1,
+        },
+    )
+    verdict = BlindSolveOutput.model_validate_json(res.text)
+
+    if verdict.is_ambiguous:
+        return "rejected", 0.30, f"[BlindSolver Ambigu] {verdict.reasoning}", used_model
+    if verdict.chosen_option != expected_key:
+        return (
+            "needs_escalation",
+            0.50,
+            f"[Kunci Beda: Gen={expected_key} vs Solver={verdict.chosen_option}] {verdict.reasoning}",
+            used_model,
+        )
+    return "reviewed_ai", round(verdict.confidence, 2), f"[Verified] {verdict.reasoning}", used_model
+
+
+def verify_tkp_with_blind_ranker(
+    ai: genai.Client, stem: str, options: dict[str, str], weights: dict[str, int], subtype_name: str
+) -> tuple[str, float, str, str]:
+    keys = ["A", "B", "C", "D", "E"]
+    shuffled_keys = keys[:]
+    random.shuffle(shuffled_keys)
+
+    display_to_orig = {disp: orig for disp, orig in zip(keys, shuffled_keys)}
+    shuffled_options = {disp: options[orig] for disp, orig in display_to_orig.items()}
+
+    prompt = build_blind_rank_prompt(stem, shuffled_options, subtype_name)
+    res, used_model = generate_with_fallback(
+        ai,
+        RANKER_CHAIN,
+        contents=prompt,
+        config={
+            "response_mime_type": "application/json",
+            "response_schema": BlindRankOutput,
+            "temperature": 0.1,
+        },
+    )
+    verdict = BlindRankOutput.model_validate_json(res.text)
+
+    jury_orig_order = [display_to_orig[k] for k in verdict.ranked_options]
+    expected_order = sorted(keys, key=lambda k: weights[k], reverse=True)
+
+    exact_matches = sum(1 for a, b in zip(jury_orig_order, expected_order) if a == b)
+    top2_match = jury_orig_order[:2] == expected_order[:2]
+
+    note = (
+        f"[Jury Order: {' > '.join(jury_orig_order)} | Expected: {' > '.join(expected_order)}] "
+        f"{verdict.rationale}"
+    )
+
+    if top2_match and verdict.is_clear_gradation:
+        score = round(0.85 + 0.03 * exact_matches, 2)
+        return "reviewed_ai", min(score, 0.99), note, used_model
+    if jury_orig_order[0] == expected_order[0]:
+        return "needs_escalation", 0.72, f"[Peringkat #2-5 bergeser] {note}", used_model
+    return "needs_escalation", 0.50, f"[Peringkat #1 tidak sepakat] {note}", used_model
+
+
+def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: int = 2) -> int:
+    subtype = pick_least_populated_subtype(sb, test_type)
+    if not subtype:
+        print(f"[{test_type}] Tidak ada subtipe aktif.")
+        return 0
+
+    seed, recent_stems = fetch_seed_and_recent_stems(sb, subtype)
+    is_weighted = subtype["scoring_mode"] == "weighted_1_5"
+    use_high_gen = is_weighted or (subtype["test_type"] == "TWK" and subtype["subtype_code"] != "TWK_BAHASA")
+    gen_chain = HIGH_GEN_CHAIN if use_high_gen else LITE_GEN_CHAIN
+    sim_threshold = 0.92 if test_type == "TIU" else 0.89
+
+    print(f"\n[{test_type}] Target subtipe: {subtype['subtype_code']} | Chain Gen: {gen_chain[0]}")
+
+    if is_weighted:
+        prompt = build_tkp_generation_prompt(subtype, seed, recent_stems, count=batch_size)
+        gen_res, actual_gen_model = generate_with_fallback(
+            ai,
+            gen_chain,
+            contents=prompt,
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": WeightedTKPBatch,
+                "temperature": 0.7,
+            },
+        )
+        items = WeightedTKPBatch.model_validate_json(gen_res.text).questions
+    else:
+        prompt = build_binary_generation_prompt(subtype, seed, recent_stems, count=batch_size)
+        gen_res, actual_gen_model = generate_with_fallback(
+            ai,
+            gen_chain,
+            contents=prompt,
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": BinaryQuestionBatch,
+                "temperature": 0.65,
+            },
+        )
+        items = BinaryQuestionBatch.model_validate_json(gen_res.text).questions
+
+    saved_count = 0
+    for item in items:
+        opts_dict = item.options.as_dict()
+        emb = get_embedding(ai, item.stem)
+        dup, sim_score = is_semantic_duplicate(sb, emb, subtype["id"], threshold=sim_threshold)
+        if dup:
+            print(f"  - Skip duplikat semantik (similarity={sim_score:.3f})")
+            continue
+
+        time.sleep(1.5)
+
+        if is_weighted:
+            weights_dict = item.weights.as_dict()
+            status, q_score, notes, reviewer = verify_tkp_with_blind_ranker(
+                ai, item.stem, opts_dict, weights_dict, subtype["subtype_name"]
+            )
+            answer_key: dict[str, Any] = weights_dict
+        else:
+            status, q_score, notes, reviewer = verify_binary_with_blind_solver(
+                ai, item.stem, opts_dict, item.correct_option, subtype["subtype_name"]
+            )
+            answer_key = {"correct": item.correct_option}
+
+        if status == "rejected":
+            print(f"  - Ditolak juri: {notes[:110]}...")
+            continue
+
+        row = {
+            "subtype_id": subtype["id"],
+            "seed_id": seed["id"] if seed else None,
+            "stem": item.stem,
+            "options": opts_dict,
+            "answer_key": answer_key,
+            "explanation": item.explanation,
+            "difficulty": item.difficulty,
+            "status": status,
+            "quality_score": q_score,
+            "source_reference": item.source_reference,
+            "generator_model": actual_gen_model,
+            "reviewer_model": reviewer,
+            "review_notes": notes,
+            "embedding": emb,
+        }
+
+        try:
+            inserted = sb.table("questions").insert(row).execute().data
+            if inserted:
+                sb.table("question_revisions").insert(
+                    {
+                        "question_id": inserted[0]["id"],
+                        "changed_by": "ai_jury",
+                        "previous_status": None,
+                        "new_status": status,
+                        "diff_notes": f"Generated by {actual_gen_model}, verified by {reviewer} (score={q_score})",
+                    }
+                ).execute()
+                saved_count += 1
+                print(
+                    f"  + Tersimpan [{status}] (gen={actual_gen_model}, rev={reviewer}, score={q_score}) "
+                    f"-> {item.stem[:60]}..."
+                )
+        except Exception as db_err:
+            print(f"  - Lewati insert DB (kemungkinan exact hash duplicate): {db_err}")
+
+    return saved_count
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Batch generator bank soal CPNS SKD 2026")
+    parser.add_argument("--batch-size", type=int, default=2, help="Jumlah soal per kategori per run")
+    parser.add_argument(
+        "--types",
+        nargs="+",
+        default=["TWK", "TIU", "TKP"],
+        choices=["TWK", "TIU", "TKP"],
+        help="Kategori tes yang ingin dijalankan",
+    )
+    args = parser.parse_args()
+
+    sb, ai = init_clients()
+    total_saved = 0
+
+    try:
+        for t in args.types:
+            total_saved += process_test_type(sb, ai, t, batch_size=args.batch_size)
+            time.sleep(2.0)
+    except AllModelsUnavailableError as e:
+        print(
+            f"\n[SERVICE/QUOTA LIMIT] {e}\n"
+            f"{total_saved} soal tetap tersimpan aman. Pipeline berhenti normal."
+        )
+        return
+
+    print(f"\nSelesai. Total soal baru tersimpan: {total_saved}")
+
+
+if __name__ == "__main__":
+    main()

@@ -40,9 +40,11 @@ class AllModelsUnavailableError(Exception):
 
 def init_clients() -> tuple[Client, genai.Client]:
     sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
-    ai = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    ai = genai.Client(
+        api_key=os.environ["GEMINI_API_KEY"],
+        http_options={"timeout": 60_000},  # 60 detik maks per request, lalu retry/fallback
+    )
     return sb, ai
-
 
 def generate_with_fallback(
     ai: genai.Client,

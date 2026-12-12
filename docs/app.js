@@ -517,7 +517,7 @@ function renderExplorer() {
                 (k) => `
               <div class="p-2 border border-slate-200 rounded-lg flex flex-col items-center gap-1">
                 <span class="text-xs font-bold text-slate-600">${k}</span>
-                <div class="w-20 h-20 flex items-center justify-center">${q.option_svgs[k] || ""}</div>
+                <div class="w-24 h-24 flex items-center justify-center">${formatSvg(q.option_svgs[k], "option")}</div>
               </div>`
               )
               .join("")}
@@ -545,7 +545,6 @@ function renderExplorer() {
               <p>${escapeHtml(q.explanation)}</p>
               ${q.source_reference ? `<p class="text-slate-500"><em>Referensi: ${escapeHtml(q.source_reference)}</em></p>` : ""}
             </div>
-            <div class="w-24 h-24 flex items-center justify-center">${formatSvg(q.option_svgs[k], "option")}</div>
           </details>
         </article>
       `;
@@ -559,13 +558,18 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+let svgUidCounter = 0;
 function formatSvg(svgStr, mode = "stem") {
   if (!svgStr) return "";
+  svgUidCounter += 1;
+  const uid = `diagHatch_${svgUidCounter}`;
   const style =
     mode === "option"
       ? 'style="width:84px;height:84px;display:block;"'
       : 'style="width:100%;max-width:520px;max-height:260px;height:auto;display:block;"';
-  return svgStr.replace('class="max-w-full h-auto"', style);
+  return svgStr
+    .replaceAll("diagHatch", uid)
+    .replace('class="max-w-full h-auto"', style);
 }
 
 

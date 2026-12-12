@@ -1,3 +1,4 @@
+import uuid
 from typing import Literal
 from pydantic import BaseModel, Field
 
@@ -117,12 +118,16 @@ def render_cell_group(cell: CellSpec | None, x: float, y: float, size: float = 8
 
 
 def _wrap_svg(body: str, width: int, height: int) -> str:
+    pat_id = f"diagHatch_{uuid.uuid4().hex[:6]}"
     defs = (
-        '<defs><pattern id="diagHatch" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">'
-        '<line x1="0" y1="0" x2="0" y2="6" stroke="#0f172a" stroke-width="2"/></pattern></defs>'
+        f'<defs><pattern id="{pat_id}" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">'
+        f'<line x1="0" y1="0" x2="0" y2="6" stroke="#0f172a" stroke-width="2"/></pattern></defs>'
     )
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" class="max-w-full h-auto">{defs}{body}</svg>'
-
+    body_unique = body.replace("diagHatch", pat_id)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" style="max-width:100%;height:auto;">{defs}{body_unique}</svg>'
+    )
 
 def render_figural_svgs(item: FiguralQuestionItem) -> tuple[str, dict[str, str]]:
     size, gap, pad = 84, 12, 10

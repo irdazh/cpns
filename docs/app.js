@@ -291,7 +291,9 @@ function renderQuestionCard() {
   const stemEl = document.getElementById("q-stem");
   stemEl.innerHTML =
     escapeHtml(q.stem) +
-    (q.stem_svg ? `<div class="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-center">${q.stem_svg}</div>` : "");
+    (q.stem_svg
+      ? `<div class="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-center">${formatSvg(q.stem_svg, "stem")}</div>`
+      : "");
 
   const optsContainer = document.getElementById("q-options");
   const chosenLetter = quizState.answers[q.id];
@@ -313,7 +315,7 @@ function renderQuestionCard() {
             <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
               selected ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-700"
             }">${letter}</span>
-            <div class="w-24 h-24 flex items-center justify-center">${q.option_svgs[letter] || ""}</div>
+            <div class="w-24 h-24 flex items-center justify-center">${formatSvg(q.option_svgs[letter], "option") || ""}</div>
           </button>
         `;
       }
@@ -424,7 +426,7 @@ function finishQuiz() {
           }
 
           const contentHtml = hasOptionSvgs
-            ? `<div class="w-16 h-16 inline-block align-middle ml-2">${q.option_svgs[letter] || ""}</div>`
+            ? `<div class="inline-block align-middle ml-2">${formatSvg(q.option_svgs[letter], "option")}</div>`
             : escapeHtml(q.options[letter] || "");
 
           return `
@@ -445,7 +447,7 @@ function finishQuiz() {
             }">Skor: +${itemScore} / 5</span>
           </div>
           <p class="text-sm text-slate-900 whitespace-pre-line">${escapeHtml(q.stem)}</p>
-          ${q.stem_svg ? `<div class="my-2 flex justify-center">${q.stem_svg}</div>` : ""}
+          ${q.stem_svg ? `<div class="my-2 flex justify-center">${formatSvg(q.stem_svg, "stem")}</div>` : ""}
           <div class="space-y-1.5">${optionsHtml}</div>
           <div class="p-3 rounded-lg bg-white border border-slate-200 text-xs text-slate-700 space-y-1">
             <p><strong>Pembahasan:</strong> ${escapeHtml(q.explanation)}</p>
@@ -534,7 +536,7 @@ function renderExplorer() {
             <span class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 capitalize">${q.difficulty}</span>
           </div>
           <p class="text-sm text-slate-900 leading-relaxed whitespace-pre-line">${idx + 1}. ${escapeHtml(q.stem)}</p>
-          ${q.stem_svg ? `<div class="my-2 p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-center">${q.stem_svg}</div>` : ""}
+          ${q.stem_svg ? `<div class="my-2 p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-center">${formatSvg(q.stem_svg, "stem")}</div>` : ""}
           ${optionsBlock}
           <details class="pt-2 border-t text-xs text-slate-700">
             <summary class="cursor-pointer font-semibold text-emerald-700 select-none">Lihat Kunci & Pembahasan</summary>
@@ -543,6 +545,7 @@ function renderExplorer() {
               <p>${escapeHtml(q.explanation)}</p>
               ${q.source_reference ? `<p class="text-slate-500"><em>Referensi: ${escapeHtml(q.source_reference)}</em></p>` : ""}
             </div>
+            <div class="w-24 h-24 flex items-center justify-center">${formatSvg(q.option_svgs[k], "option")}</div>
           </details>
         </article>
       `;
@@ -555,5 +558,15 @@ function escapeHtml(str) {
   div.textContent = String(str ?? "");
   return div.innerHTML;
 }
+
+function formatSvg(svgStr, mode = "stem") {
+  if (!svgStr) return "";
+  const style =
+    mode === "option"
+      ? 'style="width:84px;height:84px;display:block;"'
+      : 'style="width:100%;max-width:520px;max-height:260px;height:auto;display:block;"';
+  return svgStr.replace('class="max-w-full h-auto"', style);
+}
+
 
 initApp();

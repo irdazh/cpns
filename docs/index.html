@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bank Soal & Simulasi CAT SKD CPNS 2026</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Navbar -->
+  <header class="bg-slate-900 text-white shadow-md">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="bg-emerald-500 text-slate-950 text-xs font-bold px-2 py-0.5 rounded">KEPMENPANRB 674/2026</span>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight">SKD CPNS 2026 — Open Question Bank</h1>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">Bank soal latihan terkurasi AI + manusia dengan verifikasi silang lintas-model</p>
+      </div>
+      <nav class="flex gap-2">
+        <button id="tab-dashboard" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-600 text-white">
+          Distribusi Kisi-Kisi
+        </button>
+        <button id="tab-quiz" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">
+          Simulasi Mini-CAT
+        </button>
+        <button id="tab-explorer" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">
+          Jelajah Soal
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-6xl mx-auto px-4 py-6 flex-1 w-full">
+
+    <!-- Status Banner / Error Alert -->
+    <div id="status-banner" class="hidden mb-4 p-4 rounded-xl border text-sm"></div>
+
+    <!-- ==================== VIEW 1: DASHBOARD VIZ ==================== -->
+    <section id="view-dashboard" class="space-y-6">
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Total Soal Terkurasi</p>
+          <p id="kpi-total" class="text-3xl font-bold text-slate-900 mt-1">-</p>
+          <p class="text-xs text-emerald-600 mt-1">Status: Approved</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">TWK (5 Subtipe)</p>
+          <p id="kpi-twk" class="text-3xl font-bold text-blue-600 mt-1">-</p>
+          <p class="text-xs text-slate-500 mt-1">Passing Grade: 65 / 150</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">TIU (7 Subtipe Teks)</p>
+          <p id="kpi-tiu" class="text-3xl font-bold text-indigo-600 mt-1">-</p>
+          <p class="text-xs text-slate-500 mt-1">Termasuk Penalaran Induktif 2026</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">TKP (6 Subtipe Bobot 1–5)</p>
+          <p id="kpi-tkp" class="text-3xl font-bold text-amber-600 mt-1">-</p>
+          <p class="text-xs text-slate-500 mt-1">Termasuk Adaptasi TIK 2026</p>
+        </div>
+      </div>
+
+      <!-- Chart + Regulasi Highlight -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="font-bold text-slate-900">Sebaran Soal per Subtipe SKD 2026</h2>
+              <p class="text-xs text-slate-500">Hanya menampilkan soal berstatus <code class="bg-slate-100 px-1 rounded">approved</code> via Supabase RLS</p>
+            </div>
+            <button id="btn-quick-start" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg">
+              Mulai Latihan Sekarang →
+            </button>
+          </div>
+          <div class="relative h-[430px]">
+            <canvas id="coverageChart"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+          <h2 class="font-bold text-slate-900">Pembaruan Kisi-Kisi 2026</h2>
+          <div class="space-y-3 text-sm text-slate-600">
+            <div class="p-3 bg-indigo-50 border border-indigo-100 rounded-lg">
+              <p class="font-semibold text-indigo-900">TIU — Penalaran Induktif (Baru)</p>
+              <p class="text-xs mt-1">Menggantikan Analogi Kata. Menguji kemampuan menarik generalisasi proporsional dari beberapa fakta empiris.</p>
+            </div>
+            <div class="p-3 bg-indigo-50 border border-indigo-100 rounded-lg">
+              <p class="font-semibold text-indigo-900">TIU — Perbandingan Kuantitatif</p>
+              <p class="text-xs mt-1">Diperluas dari 2 variabel menjadi perbandingan hingga 3 kuantitas (P, Q, dan R).</p>
+            </div>
+            <div class="p-3 bg-amber-50 border border-amber-100 rounded-lg">
+              <p class="font-semibold text-amber-900">TKP — Adaptasi Perkembangan TIK</p>
+              <p class="text-xs mt-1">Diperluas mencakup SPBE, tanda tangan elektronik (TTE), dan keamanan informasi ASN.</p>
+            </div>
+            <div class="p-3 bg-slate-100 rounded-lg text-xs text-slate-600">
+              <strong>Sistem Skor:</strong> TWK & TIU bernilai <code>5</code> (benar) atau <code>0</code> (salah). TKP memiliki gradasi bobot <code>1</code> hingga <code>5</code> pada setiap pilihan A–E.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: MINI-CAT SIMULATOR ==================== -->
+    <section id="view-quiz" class="hidden space-y-6">
+      <!-- Setup Card -->
+      <div id="quiz-setup" class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm max-w-2xl mx-auto space-y-4">
+        <h2 class="text-lg font-bold text-slate-900">Konfigurasi Simulasi Mini-CAT BKN</h2>
+        <p class="text-sm text-slate-600">Waktu dihitung otomatis mengikuti standar CAT BKN (<strong>54 detik per soal</strong>).</p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Kategori Tes</label>
+            <select id="quiz-type" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="ALL">Campuran (TWK + TIU + TKP)</option>
+              <option value="TWK">TWK Saja</option>
+              <option value="TIU">TIU Saja</option>
+              <option value="TKP">TKP Saja</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Subtipe Spesifik</label>
+            <select id="quiz-subtype" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="ALL">Semua Subtipe</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Jumlah Soal</label>
+            <select id="quiz-count" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="5">5 Soal (~4.5 Menit)</option>
+              <option value="10" selected>10 Soal (~9 Menit)</option>
+              <option value="15">15 Soal (~13.5 Menit)</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="btn-start-quiz" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm">
+          Mulai Simulasi CAT
+        </button>
+      </div>
+
+      <!-- Active Exam Runner -->
+      <div id="quiz-runner" class="hidden grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div class="lg:col-span-3 bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <div class="flex items-center gap-2">
+              <span id="q-badge-type" class="text-xs font-bold px-2.5 py-1 rounded bg-slate-900 text-white">TWK</span>
+              <span id="q-badge-sub" class="text-xs font-medium text-slate-600">Nasionalisme</span>
+            </div>
+            <div class="text-sm font-mono font-bold text-rose-600 bg-rose-50 px-3 py-1 rounded-lg border border-rose-200">
+              Sisa Waktu: <span id="quiz-timer">00:00</span>
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs text-slate-400 mb-1">Soal <span id="q-current-num">1</span> dari <span id="q-total-num">10</span></p>
+            <p id="q-stem" class="text-base text-slate-900 leading-relaxed whitespace-pre-line"></p>
+          </div>
+
+          <div id="q-options" class="space-y-2.5"></div>
+
+          <div class="flex items-center justify-between pt-4 border-t">
+            <button id="btn-prev-q" class="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium hover:bg-slate-50 disabled:opacity-40">
+              ← Sebelumnya
+            </button>
+            <button id="btn-next-q" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">
+              Selanjutnya →
+            </button>
+          </div>
+        </div>
+
+        <!-- Question Navigation Panel -->
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between space-y-4">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900 mb-3">Navigasi Nomor</h3>
+            <div id="q-nav-grid" class="grid grid-cols-5 gap-2"></div>
+          </div>
+          <button id="btn-finish-quiz" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-semibold py-2.5 rounded-lg text-sm">
+            Selesai & Lihat Skor
+          </button>
+        </div>
+      </div>
+
+      <!-- Result & Detailed Breakdown -->
+      <div id="quiz-result" class="hidden space-y-6">
+        <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
+            <div>
+              <h2 class="text-xl font-bold text-slate-900">Hasil Simulasi Mini-CAT</h2>
+              <p id="result-subtitle" class="text-sm text-slate-500 mt-0.5"></p>
+            </div>
+            <div class="flex items-center gap-4">
+              <div class="text-right">
+                <p class="text-xs text-slate-500 uppercase">Total Skor</p>
+                <p id="result-score" class="text-3xl font-extrabold text-emerald-600">0 / 0</p>
+              </div>
+              <button id="btn-reset-quiz" class="px-4 py-2 bg-slate-900 text-white text-sm font-medium rounded-lg hover:bg-slate-800">
+                Ulangi Simulasi
+              </button>
+            </div>
+          </div>
+          <div id="result-breakdown" class="mt-5 space-y-4"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: OPEN BANK EXPLORER ==================== -->
+    <section id="view-explorer" class="hidden space-y-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap gap-3 items-center justify-between">
+        <div class="flex flex-wrap gap-3 items-center">
+          <select id="exp-type" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+            <option value="ALL">Semua Kategori</option>
+            <option value="TWK">TWK</option>
+            <option value="TIU">TIU</option>
+            <option value="TKP">TKP</option>
+          </select>
+          <select id="exp-subtype" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+            <option value="ALL">Semua Subtipe</option>
+          </select>
+          <select id="exp-diff" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+            <option value="ALL">Semua Tingkat Kesulitan</option>
+            <option value="mudah">Mudah</option>
+            <option value="sedang">Sedang</option>
+            <option value="sulit">Sulit</option>
+          </select>
+        </div>
+        <span id="exp-count" class="text-xs font-medium text-slate-500">0 soal ditemukan</span>
+      </div>
+
+      <div id="explorer-list" class="space-y-4"></div>
+    </section>
+
+  </main>
+
+  <footer class="border-t bg-white py-4 text-center text-xs text-slate-500">
+    SKD CPNS 2026 Practice Bank • Powered by Supabase RLS, Gemini Cross-Model Jury & GitHub Pages
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

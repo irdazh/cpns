@@ -22,13 +22,29 @@ def fetch_subtypes(sb: Client) -> dict[int, dict[str, Any]]:
     return {r["id"]: r for r in rows}
 
 
-def fetch_questions(sb: Client, status_filter: str, test_type: str, subtype_id: int | None) -> list[dict[str, Any]]:
+def fetch_questions(
+    sb: Client,
+    status_filter: str,
+    test_type: str,
+    subtype_id: int | None,
+    score_filter: str,
+) -> list[dict[str, Any]]:
     query = sb.table("questions").select("*").order("created_at", desc=True)
     if status_filter != "ALL":
         query = query.eq("status", status_filter)
     if subtype_id is not None:
         query = query.eq("subtype_id", subtype_id)
-    rows = query.limit(100).execute().data
+
+    if score_filter == "Tepat 1.0 (TWK/TIU sempurna)":
+        query = query.eq("quality_score", 1.0)
+    elif score_filter == "Skor Maksimal (TWK/TIU = 1.0 & TKP = 0.99)":
+        query = query.gte("quality_score", 0.99)
+    elif score_filter == ">= 0.95":
+        query = query.gte("quality_score", 0.95)
+    elif score_filter == ">= 0.85":
+        query = query.gte("quality_score", 0.85)
+
+    rows = query.limit(200).execute().data
 
     if test_type != "ALL" and subtype_id is None:
         subtypes = fetch_subtypes(sb)
@@ -47,7 +63,6 @@ def build_exports(sb: Client, subtypes: dict[int, dict[str, Any]]) -> tuple[str,
         .data
     )
 
-    # 1. CSV Export
     csv_buf = io.StringIO()
     writer = csv.writer(csv_buf)
     writer.writerow([
@@ -65,7 +80,6 @@ def build_exports(sb: Client, subtypes: dict[int, dict[str, Any]]) -> tuple[str,
             str(q["answer_key"]), q["explanation"], q.get("source_reference", ""),
         ])
 
-    # 2. Markdown Export
     md_lines = ["# Bank Soal Terkurasi — SKD CPNS 2026\n"]
     for idx, q in enumerate(approved, start=1):
         sub = subtypes.get(q["subtype_id"], {})
@@ -102,18 +116,50 @@ def save_and_transition(
     }).execute()
 
 
+def bulk_approve_questions(sb: Client, questions: list[dict[str, Any]], score_label: str) -> int:
+    targets = [q for q in questions if q["status"] != "approved"]
+    if not targets:
+        return 0
+
+    target_ids = [q["id"] for q in targets]
+    sb.table("questions").update({"status": "approved"}).in_("id", target_ids).execute()
+
+    revision_rows = [
+        {
+            "question_id": q["id"],
+            "changed_by": "human_admin",
+            "previous_status": q["status"],
+            "new_status": "approved",
+            "diff_notes": f"Bulk approved via Streamlit (filter: {score_label}, score={q.get('quality_score')})",
+        }
+        for q in targets
+    ]
+    sb.table("question_revisions").insert(revision_rows).execute()
+    return len(targets)
+
+
 def main() -> None:
     sb = get_supabase()
     subtypes = fetch_subtypes(sb)
 
     st.title("Kurasi Bank Soal CPNS SKD 2026")
 
-    # Sidebar: Statistik, Filter & Ekspor
     with st.sidebar:
         st.header("Filter Antrean")
         status_filter = st.selectbox(
             "Status Soal",
             ["reviewed_ai", "needs_escalation", "approved", "draft", "rejected", "ALL"],
+            index=0,
+        )
+        score_filter = st.selectbox(
+            "Filter Skor AI",
+            [
+                "Semua Skor",
+                "Skor Maksimal (TWK/TIU = 1.0 & TKP = 0.99)",
+                "Tepat 1.0 (TWK/TIU sempurna)",
+                ">= 0.95",
+                ">= 0.85",
+            ],
             index=0,
         )
         test_type = st.selectbox("Kategori Tes", ["ALL", "TWK", "TIU", "TKP"])
@@ -157,13 +203,26 @@ def main() -> None:
         else:
             st.caption("Belum ada soal berstatus `approved` untuk diekspor.")
 
-    # Daftar soal sesuai filter
-    questions = fetch_questions(sb, status_filter, test_type, chosen_sub_id)
+    questions = fetch_questions(sb, status_filter, test_type, chosen_sub_id, score_filter)
     if not questions:
-        st.info("Tidak ada soal pada filter ini. Jalankan generator atau ubah filter status di sidebar.")
+        st.info("Tidak ada soal pada filter ini. Ubah filter status atau skor di sidebar.")
         return
 
-    st.caption(f"Menampilkan {len(questions)} soal (status: `{status_filter}`).")
+    # Baris info + tombol Bulk Approve instan
+    unapproved_count = sum(1 for q in questions if q["status"] != "approved")
+    c_info, c_bulk = st.columns([3, 2])
+    c_info.caption(
+        f"Menampilkan **{len(questions)}** soal (status: `{status_filter}`, skor: `{score_filter}`)."
+    )
+    if unapproved_count > 0:
+        if c_bulk.button(
+            f"⚡ Bulk Approve Semua ({unapproved_count} soal)",
+            type="primary",
+            use_container_width=True,
+        ):
+            approved_now = bulk_approve_questions(sb, questions, score_filter)
+            st.success(f"{approved_now} soal berhasil langsung di-approve!")
+            st.rerun()
 
     idx = st.number_input(
         "Nomor Urut Soal",
@@ -176,7 +235,6 @@ def main() -> None:
     sub = subtypes[q["subtype_id"]]
     is_weighted = sub["scoring_mode"] == "weighted_1_5"
 
-    # Header Metadata & Catatan Juri AI
     col1, col2, col3, col4 = st.columns(4)
     col1.markdown(f"**Subtipe:** `{sub['subtype_code']}`")
     col2.markdown(f"**Status:** `{q['status']}`")
@@ -189,7 +247,6 @@ def main() -> None:
         else:
             st.info(f"**Catatan Juri AI:** {q['review_notes']}")
 
-    # Form Editor & Approval
     with st.form(key=f"edit_form_{q['id']}"):
         stem_val = st.text_area("Pokok Soal (Stem)", value=q["stem"], height=130)
 

@@ -208,7 +208,6 @@ def main() -> None:
         st.info("Tidak ada soal pada filter ini. Ubah filter status atau skor di sidebar.")
         return
 
-    # Baris info + tombol Bulk Approve instan
     unapproved_count = sum(1 for q in questions if q["status"] != "approved")
     c_info, c_bulk = st.columns([3, 2])
     c_info.caption(
@@ -250,36 +249,51 @@ def main() -> None:
     with st.form(key=f"edit_form_{q['id']}"):
         stem_val = st.text_area("Pokok Soal (Stem)", value=q["stem"], height=130)
         if q.get("stem_svg"):
-            st.components.v1.html(q["stem_svg"], height=310)
+            stem_svg_sized = q["stem_svg"].replace(
+                'class="max-w-full h-auto"',
+                'style="max-width:340px;height:auto;"',
+            )
+            st.markdown(stem_svg_sized, unsafe_allow_html=True)
 
         st.subheader("Pilihan Jawaban")
         opts_val: dict[str, str] = {}
         weights_val: dict[str, int] = {}
         current_key = q["answer_key"]
+        option_svgs = q.get("option_svgs") or {}
 
-        for opt_letter in ["A", "B", "C", "D", "E"]:
-            if is_weighted:
-                c_opt, c_w = st.columns([5, 1])
-                opts_val[opt_letter] = c_opt.text_input(
-                    f"Opsi {opt_letter}",
-                    value=q["options"].get(opt_letter, ""),
-                )
-                weights_val[opt_letter] = int(
-                    c_w.number_input(
-                        f"Bobot {opt_letter}",
-                        min_value=1,
-                        max_value=5,
-                        value=int(current_key.get(opt_letter, 1)),
-                        step=1,
+        if option_svgs:
+            svg_cols = st.columns(5)
+            for idx_opt, opt_letter in enumerate(["A", "B", "C", "D", "E"]):
+                with svg_cols[idx_opt]:
+                    st.markdown(f"**Opsi {opt_letter}**")
+                    svg_code = option_svgs.get(opt_letter, "").replace(
+                        'class="max-w-full h-auto"',
+                        'width="96" height="96"',
                     )
-                )
-            else:
-                opts_val[opt_letter] = st.text_input(
-                    f"Opsi {opt_letter}",
-                    value=q["options"].get(opt_letter, ""),
-                )
-                if q.get("option_svgs") and q["option_svgs"].get(opt_letter):
-                    st.components.v1.html(q["option_svgs"][opt_letter], height=110)
+                    st.markdown(svg_code, unsafe_allow_html=True)
+                opts_val[opt_letter] = q["options"].get(opt_letter, f"Gambar {opt_letter}")
+        else:
+            for opt_letter in ["A", "B", "C", "D", "E"]:
+                if is_weighted:
+                    c_opt, c_w = st.columns([5, 1])
+                    opts_val[opt_letter] = c_opt.text_input(
+                        f"Opsi {opt_letter}",
+                        value=q["options"].get(opt_letter, ""),
+                    )
+                    weights_val[opt_letter] = int(
+                        c_w.number_input(
+                            f"Bobot {opt_letter}",
+                            min_value=1,
+                            max_value=5,
+                            value=int(current_key.get(opt_letter, 1)),
+                            step=1,
+                        )
+                    )
+                else:
+                    opts_val[opt_letter] = st.text_input(
+                        f"Opsi {opt_letter}",
+                        value=q["options"].get(opt_letter, ""),
+                    )
 
         if not is_weighted:
             choices = ["A", "B", "C", "D", "E"]

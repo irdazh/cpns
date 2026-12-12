@@ -4,6 +4,13 @@
 const SUPABASE_URL = "https://acwvhpnnzmmzacswywgm.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_rZY-FhUnrYYtjWF-GW5W0w_tckxNJTd";
 
+
+// ============================================================================
+// KONFIGURASI SUPABASE PUBLIK (Aman diekspos karena dibatasi RLS)
+// ============================================================================
+const SUPABASE_URL = "https://YOUR-PROJECT-ID.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-SUPABASE-ANON-PUBLIC-KEY";
+
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // State Aplikasi
@@ -37,11 +44,11 @@ async function initApp() {
 
   try {
     const [subRes, statRes, qRes] = await Promise.all([
-      sb.from("question_subtypes").select("*").eq("is_figural", false).order("id"),
-      sb.from("subtype_coverage_stats").select("*").eq("is_figural", false).order("subtype_id"),
+      sb.from("question_subtypes").select("*").order("id"),
+      sb.from("subtype_coverage_stats").select("*").order("subtype_id"),
       sb
         .from("questions")
-        .select("id, subtype_id, stem, options, answer_key, explanation, difficulty, source_reference, created_at")
+        .select("id, subtype_id, stem, stem_svg, options, option_svgs, answer_key, explanation, difficulty, source_reference, created_at")
         .eq("status", "approved")
         .order("created_at", { ascending: false }),
     ]);
@@ -219,7 +226,6 @@ document.getElementById("btn-start-quiz").addEventListener("click", () => {
     return;
   }
 
-  // Acak soal (Fisher-Yates)
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -268,15 +274,24 @@ function renderQuestionCard() {
   const idx = quizState.currentIndex;
   const q = quizState.items[idx];
   const sub = subtypeById[q.subtype_id] || {};
+  const hasOptionSvgs = Boolean(q.option_svgs && Object.keys(q.option_svgs).length > 0);
 
   document.getElementById("q-badge-type").textContent = sub.test_type || "SKD";
   document.getElementById("q-badge-sub").textContent = `${sub.subtype_name || ""} (${sub.subtype_code || ""})`;
   document.getElementById("q-current-num").textContent = idx + 1;
   document.getElementById("q-total-num").textContent = quizState.items.length;
-  document.getElementById("q-stem").textContent = q.stem;
+
+  const stemEl = document.getElementById("q-stem");
+  stemEl.innerHTML =
+    escapeHtml(q.stem) +
+    (q.stem_svg ? `<div class="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-center">${q.stem_svg}</div>` : "");
 
   const optsContainer = document.getElementById("q-options");
   const chosenLetter = quizState.answers[q.id];
+
+  optsContainer.className = hasOptionSvgs
+    ? "grid grid-cols-2 sm:grid-cols-5 gap-3"
+    : "space-y-2.5";
 
   optsContainer.innerHTML = ["A", "B", "C", "D", "E"]
     .map((letter) => {
@@ -284,6 +299,18 @@ function renderQuestionCard() {
       const cls = selected
         ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
         : "border-slate-200 hover:bg-slate-50";
+
+      if (hasOptionSvgs) {
+        return `
+          <button data-opt="${letter}" class="opt-choice p-3 rounded-xl border ${cls} flex flex-col items-center gap-2 transition">
+            <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+              selected ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-700"
+            }">${letter}</span>
+            <div class="w-24 h-24 flex items-center justify-center">${q.option_svgs[letter] || ""}</div>
+          </button>
+        `;
+      }
+
       return `
         <button data-opt="${letter}" class="opt-choice w-full text-left p-3.5 rounded-xl border ${cls} flex items-start gap-3 transition">
           <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
@@ -302,7 +329,6 @@ function renderQuestionCard() {
     });
   });
 
-  // Render Grid Navigasi
   const navGrid = document.getElementById("q-nav-grid");
   navGrid.innerHTML = quizState.items
     .map((item, i) => {
@@ -356,6 +382,7 @@ function finishQuiz() {
     .map((q, idx) => {
       const sub = subtypeById[q.subtype_id] || {};
       const isWeighted = sub.scoring_mode === "weighted_1_5";
+      const hasOptionSvgs = Boolean(q.option_svgs && Object.keys(q.option_svgs).length > 0);
       const userOpt = quizState.answers[q.id] || null;
       let itemScore = 0;
 
@@ -389,9 +416,13 @@ function finishQuiz() {
             }
           }
 
+          const contentHtml = hasOptionSvgs
+            ? `<div class="w-16 h-16 inline-block align-middle ml-2">${q.option_svgs[letter] || ""}</div>`
+            : escapeHtml(q.options[letter] || "");
+
           return `
             <div class="p-2.5 rounded-lg border ${rowCls} flex items-center justify-between gap-2 text-xs">
-              <div><strong>${letter}.</strong> ${escapeHtml(q.options[letter] || "")} ${isUser ? "<em>(Pilihanmu)</em>" : ""}</div>
+              <div><strong>${letter}.</strong> ${contentHtml} ${isUser ? "<em>(Pilihanmu)</em>" : ""}</div>
               <div class="shrink-0">${badge}</div>
             </div>
           `;
@@ -407,6 +438,7 @@ function finishQuiz() {
             }">Skor: +${itemScore} / 5</span>
           </div>
           <p class="text-sm text-slate-900 whitespace-pre-line">${escapeHtml(q.stem)}</p>
+          ${q.stem_svg ? `<div class="my-2 flex justify-center">${q.stem_svg}</div>` : ""}
           <div class="space-y-1.5">${optionsHtml}</div>
           <div class="p-3 rounded-lg bg-white border border-slate-200 text-xs text-slate-700 space-y-1">
             <p><strong>Pembahasan:</strong> ${escapeHtml(q.explanation)}</p>
@@ -461,12 +493,29 @@ function renderExplorer() {
     .map((q, idx) => {
       const sub = subtypeById[q.subtype_id] || {};
       const isWeighted = sub.scoring_mode === "weighted_1_5";
+      const hasOptionSvgs = Boolean(q.option_svgs && Object.keys(q.option_svgs).length > 0);
       const keySummary = isWeighted
         ? Object.entries(q.answer_key)
             .sort((a, b) => b[1] - a[1])
             .map(([k, v]) => `${k}(${v})`)
             .join(" > ")
         : `Jawaban Benar: ${q.answer_key.correct}`;
+
+      const optionsBlock = hasOptionSvgs
+        ? `<div class="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
+            ${["A", "B", "C", "D", "E"]
+              .map(
+                (k) => `
+              <div class="p-2 border border-slate-200 rounded-lg flex flex-col items-center gap-1">
+                <span class="text-xs font-bold text-slate-600">${k}</span>
+                <div class="w-20 h-20 flex items-center justify-center">${q.option_svgs[k] || ""}</div>
+              </div>`
+              )
+              .join("")}
+          </div>`
+        : `<ul class="space-y-1 text-sm text-slate-700 pl-2">
+            ${["A", "B", "C", "D", "E"].map((k) => `<li><strong>${k}.</strong> ${escapeHtml(q.options[k] || "")}</li>`).join("")}
+          </ul>`;
 
       return `
         <article class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
@@ -478,9 +527,8 @@ function renderExplorer() {
             <span class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 capitalize">${q.difficulty}</span>
           </div>
           <p class="text-sm text-slate-900 leading-relaxed whitespace-pre-line">${idx + 1}. ${escapeHtml(q.stem)}</p>
-          <ul class="space-y-1 text-sm text-slate-700 pl-2">
-            ${["A", "B", "C", "D", "E"].map((k) => `<li><strong>${k}.</strong> ${escapeHtml(q.options[k] || "")}</li>`).join("")}
-          </ul>
+          ${q.stem_svg ? `<div class="my-2 p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-center">${q.stem_svg}</div>` : ""}
+          ${optionsBlock}
           <details class="pt-2 border-t text-xs text-slate-700">
             <summary class="cursor-pointer font-semibold text-emerald-700 select-none">Lihat Kunci & Pembahasan</summary>
             <div class="mt-2 p-3 rounded-lg bg-slate-50 space-y-1.5">

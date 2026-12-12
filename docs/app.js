@@ -4,7 +4,11 @@
 const SUPABASE_URL = "https://acwvhpnnzmmzacswywgm.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_rZY-FhUnrYYtjWF-GW5W0w_tckxNJTd";
 
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const sb = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  global: {
+    fetch: (url, options = {}) => fetch(url, { ...options, cache: "no-store" }),
+  },
+});
 
 // State Aplikasi
 let allSubtypes = [];
@@ -102,6 +106,16 @@ document.getElementById("tab-dashboard").addEventListener("click", () => switchT
 document.getElementById("tab-quiz").addEventListener("click", () => switchTab("quiz"));
 document.getElementById("tab-explorer").addEventListener("click", () => switchTab("explorer"));
 document.getElementById("btn-quick-start").addEventListener("click", () => switchTab("quiz"));
+
+document.getElementById("btn-refresh-data")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.textContent = "↻ Memuat...";
+  btn.disabled = true;
+  await initApp();
+  btn.textContent = "↻ Refresh";
+  btn.disabled = false;
+});
+
 
 // ============================================================================
 // VIEW 1: DASHBOARD & CHART.JS

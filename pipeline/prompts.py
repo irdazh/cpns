@@ -125,3 +125,24 @@ KASUS:
 PILIHAN TINDAKAN:
 {opts_text}
 """
+
+def build_figural_generation_prompt(subtype: dict[str, Any], count: int = 2) -> str:
+    mode_map = {
+        "TIU_SERIAL": ("serial_4", "4 gambar berurutan diikuti '?' (isi tepat 4 elemen di `cells`)"),
+        "TIU_ANALOGI_FIGURAL": ("analogy_pair", "Pasangan 'A : B :: C : ?' (isi tepat 3 elemen [A, B, C] di `cells`)"),
+        "TIU_MATRIKS": ("matrix_3x3", "Matriks 3x3 dengan 8 sel terisi dan sel pojok kanan bawah '?' (isi tepat 8 elemen di `cells` urutan baris-per-baris)"),
+    }
+    mode, mode_desc = mode_map.get(subtype["subtype_code"], ("serial_4", "4 gambar berurutan"))
+
+    return f"""Anda adalah penyusun soal TIU Figural SKD CPNS 2026 (KepmenPANRB 674/2026).
+Buat {count} soal figural dalam bentuk SPESIFIKASI GEOMETRI JSON (bukan kode SVG mentah).
+
+SUBTIPE: {subtype['subtype_name']} ({subtype['subtype_code']})
+MODE WAJIB: `{mode}` — {mode_desc}
+
+ATURAN DESAIN VISUAL AGAR JELAS & TIDAK AMBIGU:
+1. Gunakan maksimal 2–3 variabel yang berubah konsisten (misal: rotasi 90° searah jarum jam + jumlah titik bertambah 1 + siklus arsiran empty -> striped -> solid).
+2. Untuk `matrix_3x3`: pastikan pola berlaku konsisten baik dibaca per baris (kiri ke kanan) MAUPUN per kolom (atas ke bawah).
+3. Pastikan 4 opsi pengecoh berbeda secara visual (misal salah arah rotasi, salah jumlah titik, atau salah arsiran) sehingga hanya ada 1 opsi yang memenuhi seluruh aturan.
+4. Untuk `arrow`, rotasi 0° menghadap atas, 90° kanan, 180° bawah, 270° kiri.
+"""

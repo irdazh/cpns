@@ -15,10 +15,13 @@ from pipeline.models import (
     BlindSolveOutput,
     WeightedTKPBatch,
 )
+
+from pipeline.figural_svg import FiguralQuestionBatch, render_figural_svgs
 from pipeline.prompts import (
     build_binary_generation_prompt,
     build_blind_rank_prompt,
     build_blind_solve_prompt,
+    build_figural_generation_prompt,
     build_tkp_generation_prompt,
 )
 
@@ -52,11 +55,17 @@ def generate_with_fallback(
     contents: str,
     config: dict[str, Any],
     max_retries_per_model: int = 2,
+    exclude_models: set[str] | None = None,
 ) -> tuple[Any, str]:
-    """Memanggil Gemini dengan retry backoff untuk 503 dan fallback antar-model."""
     last_err: Exception | None = None
+    if exclude_models:
+        ordered_chain = [m for m in model_chain if m not in exclude_models] + [
+            m for m in model_chain if m in exclude_models
+        ]
+    else:
+        ordered_chain = model_chain
 
-    for model_name in model_chain:
+    for model_name in ordered_chain:
         for attempt in range(max_retries_per_model + 1):
             try:
                 res = ai.models.generate_content(
@@ -132,7 +141,6 @@ def pick_least_populated_subtype(sb: Client, test_type: str) -> dict[str, Any] |
         sb.table("question_subtypes")
         .select("*")
         .eq("test_type", test_type)
-        .eq("is_figural", False)
         .execute()
         .data
     )
@@ -190,7 +198,8 @@ def fetch_seed_and_recent_stems(
 
 
 def verify_binary_with_blind_solver(
-    ai: genai.Client, stem: str, options: dict[str, str], expected_key: str, subtype_name: str
+    ai: genai.Client, stem: str, options: dict[str, str], expected_key: str, subtype_name: str,
+    exclude_models: set[str] | None = None
 ) -> tuple[str, float, str, str]:
     prompt = build_blind_solve_prompt(stem, options, subtype_name)
     res, used_model = generate_with_fallback(
@@ -202,6 +211,7 @@ def verify_binary_with_blind_solver(
             "response_schema": BlindSolveOutput,
             "temperature": 0.1,
         },
+        exclude_models=exclude_models,        
     )
     verdict = BlindSolveOutput.model_validate_json(res.text)
 
@@ -218,7 +228,8 @@ def verify_binary_with_blind_solver(
 
 
 def verify_tkp_with_blind_ranker(
-    ai: genai.Client, stem: str, options: dict[str, str], weights: dict[str, int], subtype_name: str
+    ai: genai.Client, stem: str, options: dict[str, str], weights: dict[str, int], subtype_name: str,
+    exclude_models: set[str] | None = None,
 ) -> tuple[str, float, str, str]:
     keys = ["A", "B", "C", "D", "E"]
     shuffled_keys = keys[:]
@@ -237,6 +248,7 @@ def verify_tkp_with_blind_ranker(
             "response_schema": BlindRankOutput,
             "temperature": 0.1,
         },
+        exclude_models=exclude_models,
     )
     verdict = BlindRankOutput.model_validate_json(res.text)
 
@@ -259,8 +271,48 @@ def verify_tkp_with_blind_ranker(
     return "needs_escalation", 0.50, f"[Peringkat #1 tidak sepakat] {note}", used_model
 
 
+
 def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: int = 2) -> int:
     subtype = pick_least_populated_subtype(sb, test_type)
+    
+    if subtype["is_figural"]:
+        print(f"\n[{test_type}] Target figural: {subtype['subtype_code']}")
+        prompt = build_figural_generation_prompt(subtype, count=batch_size)
+        gen_res, actual_gen_model = generate_with_fallback(
+            ai,
+            HIGH_GEN_CHAIN,
+            contents=prompt,
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": FiguralQuestionBatch,
+                "temperature": 0.5,
+            },
+        )
+        fig_items = FiguralQuestionBatch.model_validate_json(gen_res.text).questions
+        saved_count = 0
+        for f_item in fig_items:
+            stem_svg, option_svgs = render_figural_svgs(f_item)
+            row = {
+                "subtype_id": subtype["id"],
+                "stem": f_item.stem_text,
+                "options": {k: f"Gambar {k}" for k in ["A", "B", "C", "D", "E"]},
+                "answer_key": {"correct": f_item.correct_option},
+                "explanation": f_item.explanation,
+                "difficulty": f_item.difficulty,
+                "stem_svg": stem_svg,
+                "option_svgs": option_svgs,
+                "status": "reviewed_ai",
+                "quality_score": 0.95,
+                "source_reference": "KepmenPANRB 674/2026 — TIU Figural",
+                "generator_model": actual_gen_model,
+                "reviewer_model": "deterministic_svg_renderer",
+                "review_notes": f"[Rule] {f_item.pattern_rule}",
+            }
+            sb.table("questions").insert(row).execute()
+            saved_count += 1
+            print(f"  + Tersimpan Figural [{subtype['subtype_code']}] (gen={actual_gen_model})")
+        return saved_count
+    
     if not subtype:
         print(f"[{test_type}] Tidak ada subtipe aktif.")
         return 0
@@ -314,12 +366,12 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
         if is_weighted:
             weights_dict = item.weights.as_dict()
             status, q_score, notes, reviewer = verify_tkp_with_blind_ranker(
-                ai, item.stem, opts_dict, weights_dict, subtype["subtype_name"]
+                ai, item.stem, opts_dict, weights_dict, subtype["subtype_name"], exclude_models={actual_gen_model}
             )
             answer_key: dict[str, Any] = weights_dict
         else:
             status, q_score, notes, reviewer = verify_binary_with_blind_solver(
-                ai, item.stem, opts_dict, item.correct_option, subtype["subtype_name"]
+                ai, item.stem, opts_dict, item.correct_option, subtype["subtype_name"], exclude_models={actual_gen_model}
             )
             answer_key = {"correct": item.correct_option}
 

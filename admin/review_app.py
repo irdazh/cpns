@@ -166,7 +166,7 @@ def main() -> None:
 
         filtered_subs = [
             s for s in subtypes.values()
-            if not s["is_figural"] and (test_type == "ALL" or s["test_type"] == test_type)
+            if test_type == "ALL" or s["test_type"] == test_type
         ]
         sub_options = {"Semua Subtipe": None} | {
             f"{s['subtype_code']} — {s['subtype_name']}": s["id"] for s in filtered_subs
@@ -176,7 +176,7 @@ def main() -> None:
 
         st.divider()
         st.header("Ringkasan Bank Soal")
-        stats = sb.table("subtype_coverage_stats").select("*").eq("is_figural", False).execute().data
+        stats = sb.table("subtype_coverage_stats").select("*").execute().data
         total_approved = sum(r["approved_count"] for r in stats)
         total_visible = sum(r["total_visible"] for r in stats)
         st.metric("Soal Approved (Publik)", total_approved)
@@ -249,6 +249,8 @@ def main() -> None:
 
     with st.form(key=f"edit_form_{q['id']}"):
         stem_val = st.text_area("Pokok Soal (Stem)", value=q["stem"], height=130)
+        if q.get("stem_svg"):
+            st.components.v1.html(q["stem_svg"], height=310)
 
         st.subheader("Pilihan Jawaban")
         opts_val: dict[str, str] = {}
@@ -276,6 +278,8 @@ def main() -> None:
                     f"Opsi {opt_letter}",
                     value=q["options"].get(opt_letter, ""),
                 )
+                if q.get("option_svgs") and q["option_svgs"].get(opt_letter):
+                    st.components.v1.html(q["option_svgs"][opt_letter], height=110)
 
         if not is_weighted:
             choices = ["A", "B", "C", "D", "E"]

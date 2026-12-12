@@ -4,13 +4,6 @@
 const SUPABASE_URL = "https://acwvhpnnzmmzacswywgm.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_rZY-FhUnrYYtjWF-GW5W0w_tckxNJTd";
 
-
-// ============================================================================
-// KONFIGURASI SUPABASE PUBLIK (Aman diekspos karena dibatasi RLS)
-// ============================================================================
-const SUPABASE_URL = "https://YOUR-PROJECT-ID.supabase.co";
-const SUPABASE_ANON_KEY = "YOUR-SUPABASE-ANON-PUBLIC-KEY";
-
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // State Aplikasi

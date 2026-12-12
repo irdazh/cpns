@@ -35,4 +35,4 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
           BATCH="${{ github.event.inputs.batch_size || '2' }}"
-          python -m pipeline.generate_batch --batch-size "$BATCH"
+          python -m pipeline.generate_batch --batch-size "$BATCH" --narration mixed

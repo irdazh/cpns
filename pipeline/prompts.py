@@ -14,9 +14,21 @@ INDONESIAN_PUBLIC_DOMAINS = [
     "Pemberdayaan UMKM, koperasi, dan ketahanan pangan daerah",
 ]
 
+NARRATION_STYLE_GUIDES: dict[str, str] = {
+    "medium": (
+        "GAYA NARASI (MEDIUM — STANDAR):\n"
+        "- Tulis pokok soal (stem) sepanjang 3–5 kalimat berbentuk studi kasus kontekstual yang jelas, "
+        "runtut, dan memuat latar peran/situasi secara utuh sebelum pertanyaan inti."
+    ),
+    "short": (
+        "GAYA NARASI (SHORT & SUBTLY AMBIGUOUS — HOTS JEBAKAN BKN):\n"
+        "- Tulis pokok soal (stem) SANGAT RINGKAS (1–2 kalimat padat, maksimal ~35 kata) langsung ke inti situasi tanpa pengantar bertele-tele.\n"
+        "- Buat narasi sedikit tersirat/ambigu secara halus: hindari kata kunci yang langsung membocorkan jawaban benar, "
+        "dan buat 2–3 opsi pengecoh tampak sama-sama benar secara sekilas sehingga peserta harus jeli menangkap nuansa regulasi, batas wewenang, atau logika tersembunyi.\n"
+        "- Untuk TKP: hindari kata sifat klise yang terlalu jelas positif/negatif; buat seluruh opsi A–E terdengar profesional dan sopan sehingga perbedaannya hanya terlihat pada prioritas nilai BerAKHLAK."
+    ),
+}
 
-# Masukkan ke string prompt:
-# - Sektor / Latar Instansi Spesifik: {domain}
 
 def _format_seed(seed: dict[str, Any] | None) -> str:
     if not seed:
@@ -36,8 +48,10 @@ def build_binary_generation_prompt(
     seed: dict[str, Any] | None,
     recent_stems: list[str],
     count: int = 2,
+    narration_style: str = "medium",
 ) -> str:
     domain = random.choice(INDONESIAN_PUBLIC_DOMAINS)
+    style_guide = NARRATION_STYLE_GUIDES.get(narration_style, NARRATION_STYLE_GUIDES["medium"])
     return f"""Anda adalah penyusun soal seleksi CPNS SKD Tahun Anggaran 2026 yang mengacu pada KepmenPANRB Nomor 674 Tahun 2026.
 Buat {count} soal latihan BARU dan ORISINAL (bukan salinan buku/bimbel mana pun).
 
@@ -46,6 +60,8 @@ DETAIL SUBTIPE:
 - Indikator Resmi 2026: {subtype['indicator_prompt']}
 - Kriteria Penilaian: {subtype.get('scoring_rubric') or 'Satu jawaban pasti benar (5 poin), empat pengecoh salah (0 poin).'}
 - Sektor / Latar Instansi Spesifik: {domain}
+
+{style_guide}
 
 LANDASAN KONTEKS / REFERENSI:
 {_format_seed(seed)}
@@ -68,16 +84,20 @@ def build_tkp_generation_prompt(
     seed: dict[str, Any] | None,
     recent_stems: list[str],
     count: int = 2,
+    narration_style: str = "medium",
 ) -> str:
     domain = random.choice(INDONESIAN_PUBLIC_DOMAINS)
+    style_guide = NARRATION_STYLE_GUIDES.get(narration_style, NARRATION_STYLE_GUIDES["medium"])
     return f"""Anda adalah asesor psikometri BKN penyusun soal Tes Karakteristik Pribadi (TKP) SKD CPNS 2026 berdasarkan KepmenPANRB 674/2026 dan Core Values ASN BerAKHLAK (UU No. 20 Tahun 2023).
 Buat {count} soal studi kasus kerja ASN Indonesia yang realistis, membumi, dan manusiawi.
 
 DETAIL SUBTIPE:
 - Subtipe: {subtype['subtype_name']} ({subtype['subtype_code']})
 - Indikator Resmi: {subtype['indicator_prompt']}
-- Rubrik Subtipe: {subtype.get('scoring_rubric') or ''} 
+- Rubrik Subtipe: {subtype.get('scoring_rubric') or ''}
 - Sektor / Latar Instansi Spesifik: {domain}
+
+{style_guide}
 
 SITUASI LATAR KERJA INDONESIA:
 {_format_seed(seed)}
@@ -125,6 +145,7 @@ KASUS:
 PILIHAN TINDAKAN:
 {opts_text}
 """
+
 
 def build_figural_generation_prompt(subtype: dict[str, Any], count: int = 2) -> str:
     mode_map = {

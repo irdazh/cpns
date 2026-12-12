@@ -9,14 +9,13 @@ from google import genai
 from google.genai import errors, types
 from supabase import Client, create_client
 
+from pipeline.figural_svg import FiguralQuestionBatch, render_figural_svgs
 from pipeline.models import (
     BinaryQuestionBatch,
     BlindRankOutput,
     BlindSolveOutput,
     WeightedTKPBatch,
 )
-
-from pipeline.figural_svg import FiguralQuestionBatch, render_figural_svgs
 from pipeline.prompts import (
     build_binary_generation_prompt,
     build_blind_rank_prompt,
@@ -28,10 +27,10 @@ from pipeline.prompts import (
 load_dotenv()
 
 # Rantai model utama + fallback otomatis jika 503 (high demand) atau 429 (quota)
-LITE_GEN_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"]
-HIGH_GEN_CHAIN = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
-SOLVER_CHAIN = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
-RANKER_CHAIN = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+LITE_GEN_CHAIN = ["gemini-3.5-flash-lite", "gemini-3-flash", "gemini-3.6-flash", "gemini-3.8-flash"]
+HIGH_GEN_CHAIN = ["gemini-3.8-flash", "gemini-3-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+SOLVER_CHAIN = ["gemini-4-hydrogen", "gemini-3-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+RANKER_CHAIN = ["gemini-4-hydrogen", "gemini-3-flash", "gemini-3.8-flash", "gemini-3.6-flash"]
 MODEL_EMBEDDING = "gemini-embedding-001"
 
 TRANSIENT_CODES = {429, 500, 502, 503, 504}
@@ -48,6 +47,7 @@ def init_clients() -> tuple[Client, genai.Client]:
         http_options={"timeout": 60_000},  # 60 detik maks per request, lalu retry/fallback
     )
     return sb, ai
+
 
 def generate_with_fallback(
     ai: genai.Client,
@@ -198,8 +198,12 @@ def fetch_seed_and_recent_stems(
 
 
 def verify_binary_with_blind_solver(
-    ai: genai.Client, stem: str, options: dict[str, str], expected_key: str, subtype_name: str,
-    exclude_models: set[str] | None = None
+    ai: genai.Client,
+    stem: str,
+    options: dict[str, str],
+    expected_key: str,
+    subtype_name: str,
+    exclude_models: set[str] | None = None,
 ) -> tuple[str, float, str, str]:
     prompt = build_blind_solve_prompt(stem, options, subtype_name)
     res, used_model = generate_with_fallback(
@@ -211,7 +215,7 @@ def verify_binary_with_blind_solver(
             "response_schema": BlindSolveOutput,
             "temperature": 0.1,
         },
-        exclude_models=exclude_models,        
+        exclude_models=exclude_models,
     )
     verdict = BlindSolveOutput.model_validate_json(res.text)
 
@@ -228,7 +232,11 @@ def verify_binary_with_blind_solver(
 
 
 def verify_tkp_with_blind_ranker(
-    ai: genai.Client, stem: str, options: dict[str, str], weights: dict[str, int], subtype_name: str,
+    ai: genai.Client,
+    stem: str,
+    options: dict[str, str],
+    weights: dict[str, int],
+    subtype_name: str,
     exclude_models: set[str] | None = None,
 ) -> tuple[str, float, str, str]:
     keys = ["A", "B", "C", "D", "E"]
@@ -271,10 +279,18 @@ def verify_tkp_with_blind_ranker(
     return "needs_escalation", 0.50, f"[Peringkat #1 tidak sepakat] {note}", used_model
 
 
-
-def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: int = 2) -> int:
+def process_test_type(
+    sb: Client,
+    ai: genai.Client,
+    test_type: str,
+    batch_size: int = 2,
+    narration_style: str = "medium",
+) -> int:
     subtype = pick_least_populated_subtype(sb, test_type)
-    
+    if not subtype:
+        print(f"[{test_type}] Tidak ada subtipe aktif.")
+        return 0
+
     if subtype["is_figural"]:
         print(f"\n[{test_type}] Target figural: {subtype['subtype_code']}")
         prompt = build_figural_generation_prompt(subtype, count=batch_size)
@@ -312,10 +328,12 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
             saved_count += 1
             print(f"  + Tersimpan Figural [{subtype['subtype_code']}] (gen={actual_gen_model})")
         return saved_count
-    
-    if not subtype:
-        print(f"[{test_type}] Tidak ada subtipe aktif.")
-        return 0
+
+    active_style = (
+        random.choice(["short", "medium"])
+        if narration_style == "mixed"
+        else narration_style
+    )
 
     seed, recent_stems = fetch_seed_and_recent_stems(sb, subtype)
     is_weighted = subtype["scoring_mode"] == "weighted_1_5"
@@ -323,10 +341,12 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
     gen_chain = HIGH_GEN_CHAIN if use_high_gen else LITE_GEN_CHAIN
     sim_threshold = 0.92 if test_type == "TIU" else 0.89
 
-    print(f"\n[{test_type}] Target subtipe: {subtype['subtype_code']} | Chain Gen: {gen_chain[0]}")
+    print(f"\n[{test_type}] Target subtipe: {subtype['subtype_code']} | Style: {active_style} | Chain Gen: {gen_chain[0]}")
 
     if is_weighted:
-        prompt = build_tkp_generation_prompt(subtype, seed, recent_stems, count=batch_size)
+        prompt = build_tkp_generation_prompt(
+            subtype, seed, recent_stems, count=batch_size, narration_style=active_style
+        )
         gen_res, actual_gen_model = generate_with_fallback(
             ai,
             gen_chain,
@@ -339,7 +359,9 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
         )
         items = WeightedTKPBatch.model_validate_json(gen_res.text).questions
     else:
-        prompt = build_binary_generation_prompt(subtype, seed, recent_stems, count=batch_size)
+        prompt = build_binary_generation_prompt(
+            subtype, seed, recent_stems, count=batch_size, narration_style=active_style
+        )
         gen_res, actual_gen_model = generate_with_fallback(
             ai,
             gen_chain,
@@ -379,6 +401,8 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
             print(f"  - Ditolak juri: {notes[:110]}...")
             continue
 
+        tagged_notes = f"[{active_style.upper()}] {notes}"
+
         row = {
             "subtype_id": subtype["id"],
             "seed_id": seed["id"] if seed else None,
@@ -392,7 +416,7 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
             "source_reference": item.source_reference,
             "generator_model": actual_gen_model,
             "reviewer_model": reviewer,
-            "review_notes": notes,
+            "review_notes": tagged_notes,
             "embedding": emb,
         }
 
@@ -405,12 +429,12 @@ def process_test_type(sb: Client, ai: genai.Client, test_type: str, batch_size: 
                         "changed_by": "ai_jury",
                         "previous_status": None,
                         "new_status": status,
-                        "diff_notes": f"Generated by {actual_gen_model}, verified by {reviewer} (score={q_score})",
+                        "diff_notes": f"Generated by {actual_gen_model}, verified by {reviewer} (score={q_score}, style={active_style})",
                     }
                 ).execute()
                 saved_count += 1
                 print(
-                    f"  + Tersimpan [{status}] (gen={actual_gen_model}, rev={reviewer}, score={q_score}) "
+                    f"  + Tersimpan [{status}] (style={active_style}, gen={actual_gen_model}, rev={reviewer}, score={q_score}) "
                     f"-> {item.stem[:60]}..."
                 )
         except Exception as db_err:
@@ -429,6 +453,12 @@ def main() -> None:
         choices=["TWK", "TIU", "TKP"],
         help="Kategori tes yang ingin dijalankan",
     )
+    parser.add_argument(
+        "--narration",
+        choices=["medium", "short", "mixed"],
+        default="medium",
+        help="Gaya panjang narasi soal: medium (default), short (ringkas & ambigu), atau mixed (acak keduanya)",
+    )
     args = parser.parse_args()
 
     sb, ai = init_clients()
@@ -436,7 +466,9 @@ def main() -> None:
 
     try:
         for t in args.types:
-            total_saved += process_test_type(sb, ai, t, batch_size=args.batch_size)
+            total_saved += process_test_type(
+                sb, ai, t, batch_size=args.batch_size, narration_style=args.narration
+            )
             time.sleep(2.0)
     except AllModelsUnavailableError as e:
         print(

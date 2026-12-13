@@ -7,6 +7,7 @@ from typing import Any
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
+from pydantic import BaseModel, ValidationError
 from supabase import Client, create_client
 
 from pipeline.figural_svg import FiguralQuestionBatch, render_figural_svgs
@@ -94,6 +95,50 @@ def generate_with_fallback(
                     print(f"    ! [{model_name}] Masih {code}, pindah ke model cadangan...")
 
     raise AllModelsUnavailableError(f"Semua model gagal ({model_chain}). Error terakhir: {last_err}")
+
+
+def extract_json_str(raw_text: str) -> str:
+    text = (raw_text or "").strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return text[start : end + 1]
+    return text
+
+
+def generate_structured_with_fallback(
+    ai: genai.Client,
+    model_chain: list[str],
+    contents: str,
+    schema_cls: type[BaseModel],
+    temperature: float = 0.2,
+    exclude_models: set[str] | None = None,
+) -> tuple[Any, str]:
+    remaining = list(model_chain)
+    last_err: Exception | None = None
+
+    while remaining:
+        res, used_model = generate_with_fallback(
+            ai,
+            remaining,
+            contents=contents,
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": schema_cls,
+                "temperature": temperature,
+            },
+            exclude_models=exclude_models,
+        )
+        try:
+            cleaned = extract_json_str(res.text)
+            parsed = schema_cls.model_validate_json(cleaned)
+            return parsed, used_model
+        except ValidationError as ve:
+            last_err = ve
+            print(f"    ! [{used_model}] Output JSON tidak valid, pindah ke model cadangan...")
+            remaining = [m for m in remaining if m != used_model]
+
+    raise AllModelsUnavailableError(f"Semua model gagal menghasilkan JSON valid ({model_chain}): {last_err}")
 
 
 def get_embedding(ai: genai.Client, text: str, max_retries: int = 2) -> list[float]:
@@ -206,18 +251,14 @@ def verify_binary_with_blind_solver(
     exclude_models: set[str] | None = None,
 ) -> tuple[str, float, str, str]:
     prompt = build_blind_solve_prompt(stem, options, subtype_name)
-    res, used_model = generate_with_fallback(
+    verdict, used_model = generate_structured_with_fallback(
         ai,
         SOLVER_CHAIN,
         contents=prompt,
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": BlindSolveOutput,
-            "temperature": 0.1,
-        },
+        schema_cls=BlindSolveOutput,
+        temperature=0.1,
         exclude_models=exclude_models,
     )
-    verdict = BlindSolveOutput.model_validate_json(res.text)
 
     if verdict.is_ambiguous:
         return "rejected", 0.30, f"[BlindSolver Ambigu] {verdict.reasoning}", used_model
@@ -247,18 +288,14 @@ def verify_tkp_with_blind_ranker(
     shuffled_options = {disp: options[orig] for disp, orig in display_to_orig.items()}
 
     prompt = build_blind_rank_prompt(stem, shuffled_options, subtype_name)
-    res, used_model = generate_with_fallback(
+    verdict, used_model = generate_structured_with_fallback(
         ai,
         RANKER_CHAIN,
         contents=prompt,
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": BlindRankOutput,
-            "temperature": 0.1,
-        },
+        schema_cls=BlindRankOutput,
+        temperature=0.1,
         exclude_models=exclude_models,
     )
-    verdict = BlindRankOutput.model_validate_json(res.text)
 
     jury_orig_order = [display_to_orig[k] for k in verdict.ranked_options]
     expected_order = sorted(keys, key=lambda k: weights[k], reverse=True)
@@ -294,17 +331,14 @@ def process_test_type(
     if subtype["is_figural"]:
         print(f"\n[{test_type}] Target figural: {subtype['subtype_code']}")
         prompt = build_figural_generation_prompt(subtype, count=batch_size)
-        gen_res, actual_gen_model = generate_with_fallback(
+        fig_batch, actual_gen_model = generate_structured_with_fallback(
             ai,
             HIGH_GEN_CHAIN,
             contents=prompt,
-            config={
-                "response_mime_type": "application/json",
-                "response_schema": FiguralQuestionBatch,
-                "temperature": 0.5,
-            },
+            schema_cls=FiguralQuestionBatch,
+            temperature=0.5,
         )
-        fig_items = FiguralQuestionBatch.model_validate_json(gen_res.text).questions
+        fig_items = fig_batch.questions
         saved_count = 0
         for f_item in fig_items:
             stem_svg, option_svgs = render_figural_svgs(f_item)
@@ -347,32 +381,26 @@ def process_test_type(
         prompt = build_tkp_generation_prompt(
             subtype, seed, recent_stems, count=batch_size, narration_style=active_style
         )
-        gen_res, actual_gen_model = generate_with_fallback(
+        tkp_batch, actual_gen_model = generate_structured_with_fallback(
             ai,
             gen_chain,
             contents=prompt,
-            config={
-                "response_mime_type": "application/json",
-                "response_schema": WeightedTKPBatch,
-                "temperature": 0.7,
-            },
+            schema_cls=WeightedTKPBatch,
+            temperature=0.7,
         )
-        items = WeightedTKPBatch.model_validate_json(gen_res.text).questions
+        items = tkp_batch.questions
     else:
         prompt = build_binary_generation_prompt(
             subtype, seed, recent_stems, count=batch_size, narration_style=active_style
         )
-        gen_res, actual_gen_model = generate_with_fallback(
+        bin_batch, actual_gen_model = generate_structured_with_fallback(
             ai,
             gen_chain,
             contents=prompt,
-            config={
-                "response_mime_type": "application/json",
-                "response_schema": BinaryQuestionBatch,
-                "temperature": 0.65,
-            },
+            schema_cls=BinaryQuestionBatch,
+            temperature=0.65,
         )
-        items = BinaryQuestionBatch.model_validate_json(gen_res.text).questions
+        items = bin_batch.questions
 
     saved_count = 0
     for item in items:

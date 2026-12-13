@@ -2,16 +2,17 @@ name: Daily CPNS SKD Question Generator
 
 on:
   schedule:
-    - cron: "23 3 * * *"   # 08:00 WIB setiap hari
-    - cron: "2 10 * * *"  # 17:00 WIB setiap hari
-    - cron: "17 * * * *"
+    - cron: "17 1 * * *"    # 08:17 WIB
+    - cron: "37 5 * * *"    # 12:37 WIB
+    - cron: "23 10 * * *"   # 17:23 WIB
+    - cron: "47 14 * * *"   # 21:47 WIB
   workflow_dispatch:
     inputs:
       batch_size:
         description: "Jumlah soal per kategori (TWK, TIU, TKP)"
         required: false
-        default: "2"
-    
+        default: "3"
+
 jobs:
   generate-questions:
     runs-on: ubuntu-latest
@@ -35,5 +36,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
-          BATCH="${{ github.event.inputs.batch_size || '2' }}"
+          BATCH="${{ inputs.batch_size || '3' }}"
           python -m pipeline.generate_batch --batch-size "$BATCH" --narration mixed

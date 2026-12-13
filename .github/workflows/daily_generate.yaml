@@ -2,9 +2,9 @@ name: Daily CPNS SKD Question Generator
 
 on:
   schedule:
-    - cron: "0 1 * * *"   # 08:00 WIB setiap hari
-    - cron: "0 10 * * *"  # 17:00 WIB setiap hari
-    - cron: "19 * * * *"
+    - cron: "23 1 * * *"   # 08:00 WIB setiap hari
+    - cron: "2 10 * * *"  # 17:00 WIB setiap hari
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       batch_size:

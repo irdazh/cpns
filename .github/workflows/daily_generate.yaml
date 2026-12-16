@@ -36,5 +36,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
-          BATCH="${{ inputs.batch_size || '3' }}"
+          BATCH="${{ inputs.batch_size || '2' }}"
           python -m pipeline.generate_batch --batch-size "$BATCH" --narration mixed

@@ -49,6 +49,21 @@ def init_clients() -> tuple[Client, genai.Client]:
     )
     return sb, ai
 
+def _is_retryable_exception(err: Exception) -> tuple[bool, bool, str]:
+    """Returns (is_retryable, is_quota_429, label)."""
+    if isinstance(err, errors.APIError):
+        code = getattr(err, "code", None)
+        if code in TRANSIENT_CODES:
+            return True, (code == 429), f"Error {code}"
+        return False, False, ""
+
+    err_name = type(err).__name__
+    if isinstance(err, (TimeoutError, ConnectionError)) or any(
+        k in err_name for k in ("Timeout", "ConnectError", "NetworkError", "RemoteProtocolError")
+    ):
+        return True, False, err_name
+
+    return False, False, ""
 
 def generate_with_fallback(
     ai: genai.Client,
@@ -75,24 +90,23 @@ def generate_with_fallback(
                     config=config,
                 )
                 return res, model_name
-            except errors.APIError as e:
-                last_err = e
-                code = getattr(e, "code", None)
-                if code not in TRANSIENT_CODES:
+            
+            except Exception as e:
+                retryable, is_429, label = _is_retryable_exception(e)
+                if not retryable:
                     raise
 
-                # Jika 429 (kuota model ini habis), langsung pindah ke model berikutnya
-                if code == 429:
+                last_err = e
+                if is_429:
                     print(f"    ! [{model_name}] Kuota 429, pindah ke model cadangan...")
                     break
 
-                # Jika 503/5xx, coba ulang sebentar sebelum pindah model
                 if attempt < max_retries_per_model:
                     wait_s = (4 * (2**attempt)) + random.uniform(0.5, 1.5)
-                    print(f"    ! [{model_name}] Error {code} (high demand), retry dalam {wait_s:.1f}s...")
+                    print(f"    ! [{model_name}] {label} (high demand), retry dalam {wait_s:.1f}s...")
                     time.sleep(wait_s)
                 else:
-                    print(f"    ! [{model_name}] Masih {code}, pindah ke model cadangan...")
+                    print(f"    ! [{model_name}] Masih {label}, pindah ke model cadangan...")
 
     raise AllModelsUnavailableError(f"Semua model gagal ({model_chain}). Error terakhir: {last_err}")
 

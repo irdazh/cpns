@@ -2,6 +2,7 @@ import argparse
 import os
 import random
 import time
+import hashlib
 from typing import Any
 
 from dotenv import load_dotenv
@@ -9,6 +10,7 @@ from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
 from supabase import Client, create_client
+
 
 from pipeline.figural_svg import FiguralQuestionBatch, render_figural_svgs
 from pipeline.models import (
@@ -372,9 +374,13 @@ def process_test_type(
                 "reviewer_model": "deterministic_svg_renderer",
                 "review_notes": f"[Rule] {f_item.pattern_rule}",
             }
-            sb.table("questions").insert(row).execute()
-            saved_count += 1
-            print(f"  + Tersimpan Figural [{subtype['subtype_code']}] (gen={actual_gen_model})")
+            try:
+                sb.table("questions").insert(row).execute()
+                saved_count += 1
+                print(f"  + Tersimpan Figural [{subtype['subtype_code']}] (gen={actual_gen_model})")
+            except Exception as db_err:
+                print(f"  - Lewati Figural duplikat: {db_err}")
+        
         return saved_count
 
     active_style = (

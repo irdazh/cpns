@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import os
 from typing import Any
@@ -15,6 +16,149 @@ st.set_page_config(page_title="CPNS SKD 2026 — Admin Kurasi", layout="wide")
 @st.cache_resource
 def get_supabase() -> Client:
     return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
+
+
+def inject_study_css() -> None:
+    st.markdown(
+        """
+        <style>
+        .study-card {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+            font-size: 13.5px;
+            line-height: 1.45;
+            color: #1f2937;
+        }
+        .study-meta {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+        .study-meta-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .study-badge-dark {
+            background: #0f172a;
+            color: #ffffff;
+            font-weight: 700;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 5px;
+            letter-spacing: 0.02em;
+        }
+        .study-subtype {
+            font-weight: 600;
+            font-size: 13px;
+            color: #111827;
+        }
+        .study-badge-soft {
+            background: #f1f5f9;
+            color: #475569;
+            font-size: 11px;
+            font-weight: 500;
+            padding: 2px 8px;
+            border-radius: 5px;
+            border: 1px solid #e2e8f0;
+        }
+        .study-badge-reviewed {
+            background: #ecfdf5;
+            color: #047857;
+            border: 1px solid #a7f3d0;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 5px;
+        }
+        .study-stem {
+            margin: 4px 0 8px 0;
+            font-size: 13.5px;
+            line-height: 1.45;
+            color: #111827;
+        }
+        .study-options {
+            margin: 0 0 8px 14px;
+            padding: 0;
+        }
+        .study-opt {
+            margin: 2px 0;
+            font-size: 13px;
+            line-height: 1.4;
+            color: #1f2937;
+        }
+        .study-opt b {
+            color: #0f172a;
+        }
+        .study-details {
+            border-top: 1px solid #e5e7eb;
+            padding-top: 6px;
+            margin-top: 6px;
+        }
+        .study-details summary {
+            cursor: pointer;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #047857;
+            list-style: none;
+            user-select: none;
+        }
+        .study-details summary::-webkit-details-marker {
+            display: none;
+        }
+        .study-details summary::before {
+            content: "▸ ";
+            display: inline-block;
+            margin-right: 2px;
+        }
+        .study-details[open] summary::before {
+            content: "▾ ";
+        }
+        .study-ans-box {
+            margin-top: 6px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 8px 11px;
+            font-size: 12.5px;
+            line-height: 1.45;
+            color: #1e293b;
+        }
+        .study-ans-key {
+            font-weight: 700;
+            color: #0f172a;
+            margin-bottom: 4px;
+        }
+        .study-ans-ref {
+            margin-top: 5px;
+            font-size: 11.5px;
+            font-style: italic;
+            color: #64748b;
+        }
+        .study-ans-note {
+            margin-top: 5px;
+            padding: 5px 8px;
+            background: #eff6ff;
+            border-left: 3px solid #3b82f6;
+            border-radius: 3px;
+            font-size: 11.5px;
+            color: #1e3a8a;
+        }
+        div[data-testid="stVerticalBlockBorderWrapper"] {
+            padding: 10px 14px !important;
+            margin-bottom: 8px !important;
+            border-radius: 8px !important;
+        }
+        div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] p {
+            margin-bottom: 0 !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def fetch_subtypes(sb: Client) -> dict[int, dict[str, Any]]:
@@ -52,8 +196,8 @@ def fetch_questions(
     return rows
 
 
-def build_exports(sb: Client, subtypes: dict[int, dict[str, Any]]) -> tuple[str, str]:
-    approved = (
+def fetch_approved_questions(sb: Client) -> list[dict[str, Any]]:
+    return (
         sb.table("questions")
         .select("*")
         .eq("status", "approved")
@@ -63,10 +207,18 @@ def build_exports(sb: Client, subtypes: dict[int, dict[str, Any]]) -> tuple[str,
         .data
     )
 
+
+def toggle_is_reviewed(sb: Client, question_id: str, new_value: bool) -> None:
+    sb.table("questions").update({"is_reviewed": new_value}).eq("id", question_id).execute()
+
+
+def build_exports(sb: Client, subtypes: dict[int, dict[str, Any]]) -> tuple[str, str]:
+    approved = fetch_approved_questions(sb)
+
     csv_buf = io.StringIO()
     writer = csv.writer(csv_buf)
     writer.writerow([
-        "id", "test_type", "subtype_code", "subtype_name", "difficulty",
+        "id", "test_type", "subtype_code", "subtype_name", "difficulty", "is_reviewed",
         "stem", "opt_A", "opt_B", "opt_C", "opt_D", "opt_E",
         "answer_key", "explanation", "source_reference",
     ])
@@ -75,7 +227,7 @@ def build_exports(sb: Client, subtypes: dict[int, dict[str, Any]]) -> tuple[str,
         opts = q["options"]
         writer.writerow([
             q["id"], sub.get("test_type"), sub.get("subtype_code"), sub.get("subtype_name"),
-            q["difficulty"], q["stem"],
+            q["difficulty"], bool(q.get("is_reviewed", False)), q["stem"],
             opts.get("A"), opts.get("B"), opts.get("C"), opts.get("D"), opts.get("E"),
             str(q["answer_key"]), q["explanation"], q.get("source_reference", ""),
         ])
@@ -138,71 +290,14 @@ def bulk_approve_questions(sb: Client, questions: list[dict[str, Any]], score_la
     return len(targets)
 
 
-def main() -> None:
-    sb = get_supabase()
-    subtypes = fetch_subtypes(sb)
-
-    st.title("Kurasi Bank Soal CPNS SKD 2026")
-
-    with st.sidebar:
-        st.header("Filter Antrean")
-        status_filter = st.selectbox(
-            "Status Soal",
-            ["reviewed_ai", "needs_escalation", "approved", "draft", "rejected", "ALL"],
-            index=0,
-        )
-        score_filter = st.selectbox(
-            "Filter Skor AI",
-            [
-                "Semua Skor",
-                "Skor Maksimal (TWK/TIU = 1.0 & TKP = 0.99)",
-                "Tepat 1.0 (TWK/TIU sempurna)",
-                ">= 0.95",
-                ">= 0.85",
-            ],
-            index=0,
-        )
-        test_type = st.selectbox("Kategori Tes", ["ALL", "TWK", "TIU", "TKP"])
-
-        filtered_subs = [
-            s for s in subtypes.values()
-            if test_type == "ALL" or s["test_type"] == test_type
-        ]
-        sub_options = {"Semua Subtipe": None} | {
-            f"{s['subtype_code']} — {s['subtype_name']}": s["id"] for s in filtered_subs
-        }
-        chosen_sub_label = st.selectbox("Subtipe", list(sub_options.keys()))
-        chosen_sub_id = sub_options[chosen_sub_label]
-
-        st.divider()
-        st.header("Ringkasan Bank Soal")
-        stats = sb.table("subtype_coverage_stats").select("*").execute().data
-        total_approved = sum(r["approved_count"] for r in stats)
-        total_visible = sum(r["total_visible"] for r in stats)
-        st.metric("Soal Approved (Publik)", total_approved)
-        st.metric("Total Soal Aktif", total_visible)
-
-        st.divider()
-        st.header("Ekspor Soal Approved")
-        if total_approved > 0:
-            csv_data, md_data = build_exports(sb, subtypes)
-            st.download_button(
-                "Unduh CSV",
-                data=csv_data,
-                file_name="cpns_skd_2026_approved.csv",
-                mime="text/csv",
-                use_container_width=True,
-            )
-            st.download_button(
-                "Unduh Markdown",
-                data=md_data,
-                file_name="cpns_skd_2026_approved.md",
-                mime="text/markdown",
-                use_container_width=True,
-            )
-        else:
-            st.caption("Belum ada soal berstatus `approved` untuk diekspor.")
-
+def render_curation_tab(
+    sb: Client,
+    subtypes: dict[int, dict[str, Any]],
+    status_filter: str,
+    test_type: str,
+    chosen_sub_id: int | None,
+    score_filter: str,
+) -> None:
     questions = fetch_questions(sb, status_filter, test_type, chosen_sub_id, score_filter)
     if not questions:
         st.info("Tidak ada soal pada filter ini. Ubah filter status atau skor di sidebar.")
@@ -343,6 +438,290 @@ def main() -> None:
                 )
                 st.success(f"Tersimpan dengan status `{target_status}`.")
                 st.rerun()
+
+
+def render_approved_study_tab(sb: Client, subtypes: dict[int, dict[str, Any]]) -> None:
+    inject_study_css()
+
+    all_approved = fetch_approved_questions(sb)
+    if not all_approved:
+        st.info("Belum ada soal berstatus `approved`.")
+        return
+
+    # Progress bar belajar
+    total_count = len(all_approved)
+    reviewed_count = sum(1 for q in all_approved if bool(q.get("is_reviewed", False)))
+    st.markdown(
+        f"**Progres Belajar & Review:** `{reviewed_count} / {total_count}` soal selesai "
+        f"(`{reviewed_count / total_count * 100:.1f}%`)"
+    )
+    st.progress(reviewed_count / total_count)
+
+    # Filter bar khusus tab Approved
+    f1, f2, f3, f4, f5 = st.columns([1.2, 1.8, 1.1, 1.3, 1.6])
+    study_test_type = f1.selectbox("Kategori", ["ALL", "TWK", "TIU", "TKP"], key="study_cat")
+
+    study_filtered_subs = [
+        s for s in subtypes.values()
+        if study_test_type == "ALL" or s["test_type"] == study_test_type
+    ]
+    study_sub_options = {"Semua Subtipe": None} | {
+        f"{s['subtype_code']} — {s['subtype_name']}": s["id"] for s in study_filtered_subs
+    }
+    study_sub_label = f2.selectbox("Subtipe", list(study_sub_options.keys()), key="study_sub")
+    study_sub_id = study_sub_options[study_sub_label]
+
+    study_diff = f3.selectbox("Kesulitan", ["ALL", "mudah", "sedang", "sulit"], key="study_diff")
+    study_rev = f4.selectbox(
+        "Status Review",
+        ["Semua", "Belum Direview (FALSE)", "Sudah Direview (TRUE)"],
+        key="study_rev",
+    )
+    study_search = (
+        f5.text_input("Cari kata kunci", placeholder="Misal: Pancasila, silogisme...", key="study_search")
+        .strip()
+        .lower()
+    )
+
+    # Terapkan filter
+    filtered: list[dict[str, Any]] = []
+    for q in all_approved:
+        sub = subtypes.get(q["subtype_id"], {})
+        is_rev = bool(q.get("is_reviewed", False))
+        if study_test_type != "ALL" and sub.get("test_type") != study_test_type:
+            continue
+        if study_sub_id is not None and q["subtype_id"] != study_sub_id:
+            continue
+        if study_diff != "ALL" and q.get("difficulty") != study_diff:
+            continue
+        if study_rev == "Belum Direview (FALSE)" and is_rev:
+            continue
+        if study_rev == "Sudah Direview (TRUE)" and not is_rev:
+            continue
+        if study_search:
+            haystack = f"{q.get('stem', '')} {q.get('explanation', '')} {q.get('source_reference', '')}".lower()
+            if study_search not in haystack:
+                continue
+        filtered.append(q)
+
+    if not filtered:
+        st.warning("Tidak ada soal approved yang cocok dengan filter.")
+        return
+
+    # Pagination sederhana
+    page_size = 20
+    total_pages = (len(filtered) - 1) // page_size + 1
+    p_info, p_ctrl = st.columns([3, 1])
+    p_info.caption(f"Menampilkan **{len(filtered)}** soal approved (halaman per {page_size} soal).")
+    page = int(
+        p_ctrl.number_input("Halaman", min_value=1, max_value=total_pages, value=1, step=1, key="study_page")
+    )
+    start_idx = (page - 1) * page_size
+    page_items = filtered[start_idx : start_idx + page_size]
+
+    st.divider()
+
+    for num, q in enumerate(page_items, start=start_idx + 1):
+        sub = subtypes.get(q["subtype_id"], {})
+        is_weighted = sub.get("scoring_mode") == "weighted_1_5"
+        is_rev = bool(q.get("is_reviewed", False))
+        difficulty = (q.get("difficulty") or "sedang").capitalize()
+        score = q.get("quality_score")
+        test_code = html.escape(str(sub.get("test_type", "-")))
+        subtype_name = html.escape(str(sub.get("subtype_name", "")))
+        stem_html = html.escape(str(q.get("stem", ""))).replace("\n", "<br>")
+
+        opts = q.get("options") or {}
+        option_svgs = q.get("option_svgs") or {}
+        answer_key = q.get("answer_key") or {}
+
+        with st.container(border=True):
+            # Compact header row + clickable is_reviewed button
+            h_left, h_right = st.columns([5.2, 1.3], vertical_alignment="center")
+
+            rev_badge = (
+                '<span class="study-badge-reviewed">✓ Reviewed</span>'
+                if is_rev
+                else '<span class="study-badge-soft">Belum direview</span>'
+            )
+            h_left.markdown(
+                f"""
+                <div class="study-card">
+                  <div class="study-meta">
+                    <div class="study-meta-left">
+                      <span class="study-badge-dark">{test_code}</span>
+                      <span class="study-subtype">{subtype_name}</span>
+                      <span class="study-badge-soft">{html.escape(difficulty)}</span>
+                      <span class="study-badge-soft">AI: {score}</span>
+                      {rev_badge}
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            btn_label = "✅ Reviewed" if is_rev else "⬜ Mark Done"
+            if h_right.button(
+                btn_label,
+                key=f"toggle_rev_{q['id']}",
+                type="secondary" if is_rev else "primary",
+                use_container_width=True,
+            ):
+                toggle_is_reviewed(sb, q["id"], not is_rev)
+                st.rerun()
+
+            # Stem
+            st.markdown(
+                f'<div class="study-card"><div class="study-stem"><b>{num}.</b> {stem_html}</div></div>',
+                unsafe_allow_html=True,
+            )
+            if q.get("stem_svg"):
+                stem_svg_sized = q["stem_svg"].replace(
+                    'class="max-w-full h-auto"',
+                    'style="max-width:320px;height:auto;margin:4px 0 8px 0;"',
+                )
+                st.markdown(stem_svg_sized, unsafe_allow_html=True)
+
+            # Options (compact, no bullets)
+            if option_svgs:
+                svg_cols = st.columns(5)
+                for idx_opt, opt_letter in enumerate(["A", "B", "C", "D", "E"]):
+                    with svg_cols[idx_opt]:
+                        st.markdown(
+                            f"<span style='font-size:12.5px;font-weight:700;'>{opt_letter}.</span>",
+                            unsafe_allow_html=True,
+                        )
+                        svg_code = option_svgs.get(opt_letter, "").replace(
+                            'class="max-w-full h-auto"',
+                            'width="88" height="88"',
+                        )
+                        st.markdown(svg_code, unsafe_allow_html=True)
+            else:
+                opt_lines = "".join(
+                    f'<div class="study-opt"><b>{k}.</b> {html.escape(str(opts.get(k, "")))}</div>'
+                    for k in ["A", "B", "C", "D", "E"]
+                )
+                st.markdown(
+                    f'<div class="study-card"><div class="study-options">{opt_lines}</div></div>',
+                    unsafe_allow_html=True,
+                )
+
+            # Clickable pembahasan (GitHub Pages <details> style)
+            if is_weighted:
+                ordered = sorted(answer_key.items(), key=lambda x: int(x[1]), reverse=True)
+                key_line = " > ".join(f"{k}({v})" for k, v in ordered)
+            else:
+                correct = answer_key.get("correct", "-")
+                key_line = f"Kunci: {html.escape(str(correct))}"
+
+            exp_html = html.escape(str(q.get("explanation", "-"))).replace("\n", "<br>")
+            ref_html = (
+                f'<div class="study-ans-ref">Referensi: {html.escape(str(q["source_reference"]))}</div>'
+                if q.get("source_reference")
+                else ""
+            )
+            note_html = (
+                f'<div class="study-ans-note"><b>Catatan Juri AI '
+                f'({html.escape(str(q.get("reviewer_model") or "AI"))}):</b> '
+                f'{html.escape(str(q["review_notes"]))}</div>'
+                if q.get("review_notes")
+                else ""
+            )
+
+            st.markdown(
+                f"""
+                <div class="study-card">
+                  <details class="study-details">
+                    <summary>Lihat Kunci & Pembahasan</summary>
+                    <div class="study-ans-box">
+                      <div class="study-ans-key">{key_line}</div>
+                      <div>{exp_html}</div>
+                      {ref_html}
+                      {note_html}
+                    </div>
+                  </details>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+def main() -> None:
+    sb = get_supabase()
+    subtypes = fetch_subtypes(sb)
+
+    st.title("Kurasi Bank Soal CPNS SKD 2026")
+
+    with st.sidebar:
+        st.header("Filter Antrean Kurasi")
+        status_filter = st.selectbox(
+            "Status Soal",
+            ["reviewed_ai", "needs_escalation", "approved", "draft", "rejected", "ALL"],
+            index=0,
+        )
+        score_filter = st.selectbox(
+            "Filter Skor AI",
+            [
+                "Semua Skor",
+                "Skor Maksimal (TWK/TIU = 1.0 & TKP = 0.99)",
+                "Tepat 1.0 (TWK/TIU sempurna)",
+                ">= 0.95",
+                ">= 0.85",
+            ],
+            index=0,
+        )
+        test_type = st.selectbox("Kategori Tes", ["ALL", "TWK", "TIU", "TKP"])
+
+        filtered_subs = [
+            s for s in subtypes.values()
+            if test_type == "ALL" or s["test_type"] == test_type
+        ]
+        sub_options = {"Semua Subtipe": None} | {
+            f"{s['subtype_code']} — {s['subtype_name']}": s["id"] for s in filtered_subs
+        }
+        chosen_sub_label = st.selectbox("Subtipe", list(sub_options.keys()))
+        chosen_sub_id = sub_options[chosen_sub_label]
+
+        st.divider()
+        st.header("Ringkasan Bank Soal")
+        stats = sb.table("subtype_coverage_stats").select("*").execute().data
+        total_approved = sum(r["approved_count"] for r in stats)
+        total_visible = sum(r["total_visible"] for r in stats)
+        st.metric("Soal Approved (Publik)", total_approved)
+        st.metric("Total Soal Aktif", total_visible)
+
+        st.divider()
+        st.header("Ekspor Soal Approved")
+        if total_approved > 0:
+            csv_data, md_data = build_exports(sb, subtypes)
+            st.download_button(
+                "Unduh CSV",
+                data=csv_data,
+                file_name="cpns_skd_2026_approved.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+            st.download_button(
+                "Unduh Markdown",
+                data=md_data,
+                file_name="cpns_skd_2026_approved.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
+        else:
+            st.caption("Belum ada soal berstatus `approved` untuk diekspor.")
+
+    tab_kurasi, tab_approved = st.tabs([
+        "🛠️ Kurasi Antrean",
+        "📖 Belajar & Review (Approved)",
+    ])
+
+    with tab_kurasi:
+        render_curation_tab(sb, subtypes, status_filter, test_type, chosen_sub_id, score_filter)
+
+    with tab_approved:
+        render_approved_study_tab(sb, subtypes)
 
 
 if __name__ == "__main__":

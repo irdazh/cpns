@@ -224,6 +224,48 @@ def pick_least_populated_subtype(sb: Client, test_type: str) -> dict[str, Any] |
     subtypes.sort(key=lambda s: counts[s["id"]])
     return subtypes[0]
 
+def allocate_batches_by_deficit(
+    sb: Client,
+    test_types: list[str],
+    total_target: int,
+    count_status: str | None = "approved",  # None = semua selain "rejected"
+) -> dict[str, int]:
+    target_ratios = {"TWK": 30, "TIU": 35, "TKP": 45}
+
+    subtypes = sb.table("question_subtypes").select("id, test_type").execute().data
+    id_to_type = {s["id"]: s["test_type"] for s in subtypes if s["test_type"] in test_types}
+
+    query = sb.table("questions").select("subtype_id").in_("subtype_id", list(id_to_type.keys()))
+    if count_status:
+        query = query.eq("status", count_status)
+    else:
+        query = query.neq("status", "rejected")
+    rows = query.execute().data
+
+    counts: dict[str, int] = {t: 0 for t in test_types}
+    for r in rows:
+        t = id_to_type.get(r["subtype_id"])
+        if t:
+            counts[t] += 1
+
+    print(f"[Bank Status ({count_status or 'non-rejected'})] {counts}")
+
+    # Alokasikan 1 slot per iterasi ke kategori yang persentasenya paling tertinggal
+    allocations: dict[str, int] = {t: 0 for t in test_types}
+    weight_sum = sum(target_ratios[t] for t in test_types)
+    projected = dict(counts)
+
+    for _ in range(total_target):
+        projected_total = sum(projected.values()) + 1
+        most_behind = max(
+            test_types,
+            key=lambda t: (target_ratios[t] / weight_sum) - (projected[t] / projected_total),
+        )
+        allocations[most_behind] += 1
+        projected[most_behind] += 1
+
+    return allocations
+
 
 def fetch_seed_and_recent_stems(
     sb: Client, subtype: dict[str, Any]
@@ -512,10 +554,23 @@ def main() -> None:
     sb, ai = init_clients()
     total_saved = 0
 
+    total_target = args.batch_size * len(args.types)
+    if len(args.types) > 1:
+        # Pakai count_status="approved" agar fokus menyeimbangkan bank publik
+        # (ganti ke None jika ingin menghitung semua soal selain "rejected")
+        allocations = allocate_batches_by_deficit(sb, args.types, total_target, count_status="approved")
+    else:
+        allocations = {args.types[0]: args.batch_size}
+
+    print(f"[Alokasi Run Ini] {allocations}")
+
     try:
-        for t in args.types:
+        for t, per_type_batch in allocations.items():
+            if per_type_batch <= 0:
+                continue
+            print(f"\n=== Target batch {t}: {per_type_batch} soal ===")
             total_saved += process_test_type(
-                sb, ai, t, batch_size=args.batch_size, narration_style=args.narration
+                sb, ai, t, batch_size=per_type_batch, narration_style=args.narration
             )
             time.sleep(2.0)
     except AllModelsUnavailableError as e:
@@ -526,6 +581,7 @@ def main() -> None:
         return
 
     print(f"\nSelesai. Total soal baru tersimpan: {total_saved}")
+
 
 
 if __name__ == "__main__":

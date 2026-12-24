@@ -455,7 +455,7 @@ def process_test_type(
             gen_chain,
             contents=prompt,
             schema_cls=WeightedTKPBatch,
-            temperature=0.7,
+            temperature=0.85,
         )
         items = tkp_batch.questions
     else:

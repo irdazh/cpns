@@ -563,16 +563,19 @@ def main() -> None:
         allocations = {args.types[0]: args.batch_size}
 
     print(f"[Alokasi Run Ini] {allocations}")
+    chunk_size = 2  # Ganti ke 1 jika ingin setiap soal selalu pindah ke subtipe paling sedikit
 
     try:
         for t, per_type_batch in allocations.items():
-            if per_type_batch <= 0:
-                continue
-            print(f"\n=== Target batch {t}: {per_type_batch} soal ===")
-            total_saved += process_test_type(
-                sb, ai, t, batch_size=per_type_batch, narration_style=args.narration
-            )
-            time.sleep(2.0)
+            remaining = per_type_batch
+            while remaining > 0:
+                current_chunk = min(chunk_size, remaining)
+                print(f"\n=== Target batch {t}: {current_chunk} soal (sisa {remaining}) ===")
+                total_saved += process_test_type(
+                    sb, ai, t, batch_size=current_chunk, narration_style=args.narration
+                )
+                remaining -= current_chunk
+                time.sleep(2.0)
     except AllModelsUnavailableError as e:
         print(
             f"\n[SERVICE/QUOTA LIMIT] {e}\n"
@@ -581,7 +584,6 @@ def main() -> None:
         return
 
     print(f"\nSelesai. Total soal baru tersimpan: {total_saved}")
-
 
 
 if __name__ == "__main__":

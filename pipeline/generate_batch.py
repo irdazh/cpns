@@ -381,6 +381,7 @@ def process_test_type(
     batch_size: int = 2,
     narration_style: str = "medium",
 ) -> int:
+    
     subtype = pick_least_populated_subtype(sb, test_type)
     if not subtype:
         print(f"[{test_type}] Tidak ada subtipe aktif.")
@@ -435,8 +436,14 @@ def process_test_type(
     is_weighted = subtype["scoring_mode"] == "weighted_1_5"
     use_high_gen = is_weighted or (subtype["test_type"] == "TWK" and subtype["subtype_code"] != "TWK_BAHASA")
     gen_chain = HIGH_GEN_CHAIN if use_high_gen else LITE_GEN_CHAIN
-    sim_threshold = 0.92 if test_type == "TIU" else 0.89
-
+    
+    if test_type == "TKP":
+        sim_threshold = 0.96
+    elif test_type == "TIU":
+        sim_threshold = 0.92
+    else:
+        sim_threshold = 0.89
+    
     print(f"\n[{test_type}] Target subtipe: {subtype['subtype_code']} | Style: {active_style} | Chain Gen: {gen_chain[0]}")
 
     if is_weighted:

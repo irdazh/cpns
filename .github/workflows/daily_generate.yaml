@@ -11,7 +11,7 @@ on:
       batch_size:
         description: "Jumlah soal per kategori (TWK, TIU, TKP)"
         required: false
-        default: "2"
+        default: "1"
 
 jobs:
   generate-questions:

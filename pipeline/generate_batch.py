@@ -31,9 +31,9 @@ load_dotenv()
 
 # Rantai model utama + fallback otomatis jika 503 (high demand) atau 429 (quota)
 LITE_GEN_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"]
-HIGH_GEN_CHAIN = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
-SOLVER_CHAIN = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
-RANKER_CHAIN = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+HIGH_GEN_CHAIN = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-helium", "gemini-3.5-flash-lite"]
+SOLVER_CHAIN = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+RANKER_CHAIN = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-helium", "gemini-3.6-flash"]
 MODEL_EMBEDDING = "gemini-embedding-001"
 
 TRANSIENT_CODES = {429, 500, 502, 503, 504}
